@@ -1,0 +1,6 @@
+{
+  "name": "AI Living World",
+  "description": "Explore a torch-lit 3D medieval fantasy dungeon in this mobile-first Progressive Web App — Phase 1 of the AI Living World.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

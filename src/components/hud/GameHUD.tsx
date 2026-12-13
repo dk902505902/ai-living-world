@@ -1,0 +1,216 @@
+import React, { useEffect, useState } from 'react';
+import { Maximize2, Minimize2, Settings } from 'lucide-react';
+import {
+  EngineHudSnapshot,
+  GameSettings,
+  HudNotification,
+} from '../../game/core/GameStateTypes';
+import { PerformanceMetrics } from '../../game/core/PerformanceMonitor';
+import { GRAPHICS_PRESETS } from '../../game/rendering/GraphicsConfig';
+import { PWAInstallButton } from '../settings/PWAInstallButton';
+import { ActionControls } from './ActionControls';
+import { Minimap } from './Minimap';
+import { OfflineIndicator } from './OfflineIndicator';
+import { VirtualJoystick } from './VirtualJoystick';
+
+interface GameHUDProps {
+  hud: EngineHudSnapshot;
+  settings: GameSettings;
+  metrics: PerformanceMetrics | null;
+  notification: HudNotification | null;
+  onJoystickChange: (x: number, y: number, mag: number) => void;
+  onAction: () => void;
+  onInteract: () => void;
+  onCycleCamera: () => void;
+  onOpenSettings: () => void;
+}
+
+export const GameHUD: React.FC<GameHUDProps> = ({
+  hud,
+  settings,
+  metrics,
+  notification,
+  onJoystickChange,
+  onAction,
+  onInteract,
+  onCycleCamera,
+  onOpenSettings,
+}) => {
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Fullscreen may not be supported on iOS Safari
+    }
+  };
+
+  const healthPct = Math.round((hud.health / hud.maxHealth) * 100);
+  const staminaPct = Math.round((hud.stamina / hud.maxStamina) * 100);
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-5">
+      <OfflineIndicator />
+
+      {/* TOP BAR: Player Health & Room Status (Left) | Minimap & Controls (Right) */}
+      <div className="flex items-start justify-between gap-3">
+        {/* Top-Left: Adventurer status */}
+        <div className="pointer-events-auto max-w-[230px] sm:max-w-[260px] rounded-xl bg-[#0b0d17]/82 border border-amber-200/20 px-3.5 py-2.5 shadow-lg">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-display text-xs sm:text-sm font-semibold text-amber-100 truncate">
+              {hud.roomName}
+            </span>
+            <span className="font-mono-num text-[11px] text-amber-300/90 shrink-0">
+              {hud.health}/{hud.maxHealth}
+            </span>
+          </div>
+
+          {/* Health bar */}
+          <div className="mt-1.5 h-2 w-full rounded-full bg-slate-900 border border-white/10 overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-red-700 via-red-500 to-amber-500 transition-[width] duration-150"
+              style={{ width: `${healthPct}%` }}
+            />
+          </div>
+
+          {/* Stamina sub-bar */}
+          <div className="mt-1 h-1 w-full rounded-full bg-slate-900/90 overflow-hidden">
+            <div
+              className="h-full bg-indigo-400/90 transition-[width] duration-100"
+              style={{ width: `${staminaPct}%` }}
+            />
+          </div>
+
+          {/* Quiet unboxed metadata line */}
+          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-300/90 whitespace-nowrap">
+            <span>
+              Relics{' '}
+              <strong className="font-mono-num text-amber-200">
+                {hud.relicsFound}/{hud.totalRelics}
+              </strong>
+            </span>
+            <span aria-hidden="true" className="text-slate-500">
+              ·
+            </span>
+            <span className="text-slate-400">
+              {GRAPHICS_PRESETS[hud.activeQuality].label}
+            </span>
+          </div>
+
+          {/* Optional live performance metrics when enabled in Settings */}
+          {settings.showPerformanceStats && metrics && (
+            <div className="mt-1.5 pt-1.5 border-t border-white/10 flex items-center gap-2 text-[10px] font-mono-num text-slate-300 whitespace-nowrap">
+              <span className={metrics.fps >= 28 ? 'text-emerald-300' : 'text-amber-300'}>
+                {metrics.fps} FPS
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{metrics.drawCalls} DC</span>
+              {metrics.memoryMB !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{metrics.memoryMB}MB</span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right: Actions & Minimap */}
+        <div className="pointer-events-auto flex items-start gap-2.5">
+          <div className="flex flex-col sm:flex-row items-end sm:items-center gap-2">
+            <PWAInstallButton variant="compact" />
+
+            {typeof document !== 'undefined' && document.fullscreenEnabled && (
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                className="h-11 w-11 rounded-lg bg-[#0b0d17]/82 border border-amber-200/20 flex items-center justify-center text-amber-100 hover:border-amber-300/50 active:scale-95 transition-transform"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open dungeon settings"
+              title="Settings (Esc)"
+              className="h-11 w-11 rounded-lg bg-[#0b0d17]/82 border border-amber-200/20 flex items-center justify-center text-amber-100 hover:border-amber-300/50 active:scale-95 transition-transform"
+            >
+              <Settings className="w-5 h-5" />
+            </button>
+          </div>
+
+          <Minimap
+            playerX={hud.playerX}
+            playerZ={hud.playerZ}
+            playerYaw={hud.playerYaw}
+          />
+        </div>
+      </div>
+
+      {/* TOP-CENTER DISCOVERY / ROOM NOTIFICATION (unobtrusive, auto-dismisses) */}
+      {notification && (
+        <div
+          key={notification.id}
+          className="pointer-events-none fixed top-[92px] sm:top-5 left-1/2 -translate-x-1/2 z-30 max-w-[90vw] sm:max-w-md rounded-lg bg-[#0b0d17]/90 border border-amber-300/35 px-4 py-2.5 text-center shadow-xl"
+        >
+          <div className="font-display text-xs sm:text-sm font-semibold text-amber-200">
+            {notification.title}
+          </div>
+          <p className="mt-0.5 text-xs text-slate-200/90 leading-snug">
+            {notification.body}
+          </p>
+        </div>
+      )}
+
+      {/* BOTTOM CONTROLS: Virtual Joystick (Left) | Action & Interact (Right) */}
+      <div className="flex items-end justify-between gap-4 pb-1 sm:pb-2">
+        <div className="pointer-events-auto">
+          <VirtualJoystick size={settings.joystickSize} onChange={onJoystickChange} />
+        </div>
+
+        {/* Quiet desktop keyboard legend (hidden on mobile screens) */}
+        <div className="hidden md:flex items-center gap-2 text-[11px] text-slate-300/75 bg-[#0b0d17]/75 border border-white/10 rounded-lg px-3 py-1.5 mb-2 whitespace-nowrap">
+          <span>WASD Move</span>
+          <span aria-hidden="true">·</span>
+          <span>Space Slash</span>
+          <span aria-hidden="true">·</span>
+          <span>E Use</span>
+          <span aria-hidden="true">·</span>
+          <span>C Camera</span>
+        </div>
+
+        <div className="pointer-events-auto">
+          <ActionControls
+            actionCooldownNorm={hud.actionCooldownNorm}
+            activePrompt={hud.activePrompt}
+            cameraPresetLabel={hud.cameraPresetLabel}
+            onAction={onAction}
+            onInteract={onInteract}
+            onCycleCamera={onCycleCamera}
+          />
+        </div>
+      </div>
+    </div>
+  );
+};

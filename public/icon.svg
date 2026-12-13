@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#252850"/>
+      <stop offset="55%" stop-color="#13162b"/>
+      <stop offset="100%" stop-color="#090b14"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="36%">
+      <stop offset="0%" stop-color="#ffb347" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#ea6b1f" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#ea6b1f" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="arch" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8b93b8"/>
+      <stop offset="100%" stop-color="#3c4260"/>
+    </linearGradient>
+    <linearGradient id="flame" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#d9480f"/>
+      <stop offset="55%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#fef08a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)"/>
+  <circle cx="256" cy="240" r="185" fill="url(#glow)"/>
+  <!-- Outer ancient stone archway -->
+  <path d="M126 404 V232 C126 154 184 102 256 102 C328 102 386 154 386 232 V404 H340 V236 C340 182 303 146 256 146 C209 146 172 182 172 236 V404 Z" fill="url(#arch)" stroke="#d99b43" stroke-width="5"/>
+  <!-- Keystone -->
+  <polygon points="236,96 276,96 268,148 244,148" fill="#d99b43"/>
+  <!-- Torch sconce and flame -->
+  <rect x="245" y="294" width="22" height="84" rx="5" fill="#525870" stroke="#c89446" stroke-width="3"/>
+  <polygon points="228,284 284,284 274,306 238,306" fill="#d99b43"/>
+  <path d="M256 184 C278 214 290 238 282 266 C276 284 236 284 230 266 C222 238 234 214 256 184 Z" fill="url(#flame)"/>
+  <path d="M256 218 C268 236 272 252 266 268 C262 276 250 276 246 268 C240 252 244 236 256 218 Z" fill="#fff7cc"/>
+  <!-- Subtle floor stone line -->
+  <rect x="108" y="400" width="296" height="14" rx="4" fill="#d99b43" opacity="0.85"/>
+</svg>
