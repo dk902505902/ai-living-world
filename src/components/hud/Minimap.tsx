@@ -8,13 +8,19 @@ interface MinimapProps {
   playerX: number;
   playerZ: number;
   playerYaw: number;
+  compact?: boolean;
 }
 
 /**
  * Compact medieval radar minimap showing dungeon rooms, relics,
  * and live player position & facing direction arrow.
  */
-export const Minimap: React.FC<MinimapProps> = ({ playerX, playerZ, playerYaw }) => {
+export const Minimap: React.FC<MinimapProps> = ({
+  playerX,
+  playerZ,
+  playerYaw,
+  compact = false,
+}) => {
   // World bounds: X [-17..17] (34m), Z [-22..20] (42m)
   const mapX = (wx: number) => ((wx + 18) / 36) * 100;
   const mapY = (wz: number) => ((wz + 23) / 44) * 100;
@@ -26,7 +32,9 @@ export const Minimap: React.FC<MinimapProps> = ({ playerX, playerZ, playerYaw })
 
   return (
     <div
-      className="relative h-[86px] w-[86px] sm:h-[100px] sm:w-[100px] rounded-full bg-[#0b0d17]/85 border border-amber-300/35 overflow-hidden shadow-lg"
+      className={`relative ${
+        compact ? 'h-[72px] w-[72px]' : 'h-[86px] w-[86px] sm:h-[100px] sm:w-[100px]'
+      } rounded-full bg-[#0b0d17]/85 border border-amber-300/35 overflow-hidden shadow-lg shrink-0`}
       aria-label="Dungeon minimap"
     >
       <svg viewBox="0 0 100 100" className="w-full h-full">

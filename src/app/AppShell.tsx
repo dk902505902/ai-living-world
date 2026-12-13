@@ -2,16 +2,20 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHUD } from '../components/hud/GameHUD';
 import { ErrorFallback } from '../components/menus/ErrorFallback';
 import { LoadingScreen } from '../components/menus/LoadingScreen';
-import { SettingsModal } from '../components/settings/SettingsModal';
+import { RotateDeviceOverlay } from '../components/menus/RotateDeviceOverlay';
+import { SettingsModal, SettingsTab } from '../components/settings/SettingsModal';
 import { DungeonGameEngine } from '../game/core/DungeonGameEngine';
 import {
   EngineHudSnapshot,
   HudNotification,
 } from '../game/core/GameStateTypes';
 import { PerformanceMetrics } from '../game/core/PerformanceMonitor';
+import { AICompanionPanel } from '../game/future-ai/components/AICompanionPanel';
+import { useAICompanion } from '../game/future-ai/hooks/useAICompanion';
 import { GraphicsQuality } from '../game/rendering/GraphicsConfig';
 import { PLAYER_SPAWN } from '../game/world/DungeonMapData';
 import { useGameSettings } from '../hooks/useGameSettings';
+import { useViewportOrientation } from '../hooks/useViewportOrientation';
 
 const INITIAL_HUD: EngineHudSnapshot = {
   playerX: PLAYER_SPAWN.x,
@@ -28,6 +32,7 @@ const INITIAL_HUD: EngineHudSnapshot = {
   roomSubtitle: 'Threshold of the Ancient Vault',
   relicsFound: 0,
   totalRelics: 5,
+  discoveredRelics: [],
   activePrompt: null,
   cameraPresetLabel: 'Standard',
   activeQuality: 'high',
@@ -35,10 +40,14 @@ const INITIAL_HUD: EngineHudSnapshot = {
 
 /**
  * Top-level application shell bridging the isolated Three.js WebGL canvas container
- * with the minimal fantasy HUD, settings modal, and loading/error screens.
+ * with the minimal fantasy HUD, AETHER AI companion, settings modal, landscape guard,
+ * and loading/error screens.
  */
 export const AppShell: React.FC = () => {
   const { settings, updateSettings, resetSettings } = useGameSettings();
+  const viewport = useViewportOrientation();
+  const companion = useAICompanion();
+
   const canvasMountRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<DungeonGameEngine | null>(null);
   const initialSettingsRef = useRef(settings);
@@ -56,6 +65,17 @@ export const AppShell: React.FC = () => {
   const [metrics, setMetrics] = useState<PerformanceMetrics | null>(null);
   const [notification, setNotification] = useState<HudNotification | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('game');
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatInputFocused, setChatInputFocused] = useState(false);
+  const [portraitDismissed, setPortraitDismissed] = useState(false);
+
+  // Reset portrait dismissal if user rotates back to landscape
+  useEffect(() => {
+    if (!viewport.isPortrait) {
+      setPortraitDismissed(false);
+    }
+  }, [viewport.isPortrait]);
 
   const showNotification = useCallback((next: HudNotification) => {
     setNotification(next);
@@ -68,7 +88,7 @@ export const AppShell: React.FC = () => {
     }, 4200);
   }, []);
 
-  // Mount Three.js engine once per bootKey (never tears down on HUD/settings state updates)
+  // Mount Three.js engine once per bootKey (never tears down on HUD/chat/settings/orientation updates)
   useEffect(() => {
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
@@ -102,6 +122,7 @@ export const AppShell: React.FC = () => {
         updateSettings({ graphicsQuality: newQuality });
       },
       onToggleSettings: () => {
+        setSettingsTab('game');
         setSettingsOpen((prev) => !prev);
       },
     });
@@ -124,6 +145,12 @@ export const AppShell: React.FC = () => {
     engineRef.current?.updateSettings(settings);
   }, [settings]);
 
+  // Block game movement/attack inputs whenever Settings is open or typing in chat/inputs
+  const controlsDisabled = settingsOpen || chatInputFocused || viewport.isInputFocused;
+  useEffect(() => {
+    engineRef.current?.setInputBlocked(controlsDisabled);
+  }, [controlsDisabled]);
+
   const handleJoystickChange = useCallback((x: number, y: number, mag: number) => {
     engineRef.current?.setJoystickVector(x, y, mag);
   }, []);
@@ -144,6 +171,23 @@ export const AppShell: React.FC = () => {
     setBootKey((k) => k + 1);
   }, []);
 
+  const handleOpenSettings = useCallback((tab: SettingsTab = 'game') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
+
+  const handleOpenAISettingsFromChat = useCallback(() => {
+    setChatOpen(false);
+    setSettingsTab('ai');
+    setSettingsOpen(true);
+  }, []);
+
+  const showRotateOverlay =
+    viewport.shouldShowRotatePrompt &&
+    !portraitDismissed &&
+    !settingsOpen &&
+    !chatInputFocused;
+
   return (
     <main className="relative h-full w-full overflow-hidden bg-[#0b0d17] game-touch-surface">
       {/* Dedicated isolated WebGL canvas container */}
@@ -159,22 +203,64 @@ export const AppShell: React.FC = () => {
           settings={settings}
           metrics={metrics}
           notification={notification}
+          compactLandscape={viewport.isCompactLandscape}
+          controlsDisabled={controlsDisabled}
+          companionName={companion.companionName}
+          aiReady={companion.readiness.ready}
+          chatOpen={chatOpen}
           onJoystickChange={handleJoystickChange}
           onAction={handleAction}
           onInteract={handleInteract}
           onCycleCamera={handleCycleCamera}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => handleOpenSettings('game')}
+          onToggleChat={() => setChatOpen((prev) => !prev)}
+          onRequestLandscapeLock={viewport.requestLandscapeLock}
         />
       )}
 
-      {/* Settings Drawer / Modal */}
+      {/* AETHER AI Companion Slide-in Panel */}
+      {isReady && !errorMessage && (
+        <AICompanionPanel
+          open={chatOpen}
+          companionName={companion.companionName}
+          messages={companion.messages}
+          isGenerating={companion.isGenerating}
+          statusMessage={companion.statusMessage}
+          errorMessage={companion.errorMessage}
+          readiness={companion.readiness}
+          hud={hud}
+          visualHeight={viewport.visualHeight}
+          visualOffsetTop={viewport.visualOffsetTop}
+          isKeyboardOpen={viewport.isKeyboardOpen}
+          compactLandscape={viewport.isCompactLandscape}
+          onSendMessage={companion.sendMessage}
+          onStopGeneration={companion.stopGeneration}
+          onResetConversation={companion.resetConversation}
+          onClearError={companion.clearError}
+          onOpenAISettings={handleOpenAISettingsFromChat}
+          onClose={() => setChatOpen(false)}
+          onInputFocusChange={setChatInputFocused}
+        />
+      )}
+
+      {/* Settings Drawer / Modal (Game & Graphics + AI Settings) */}
       <SettingsModal
         open={settingsOpen}
+        initialTab={settingsTab}
         settings={settings}
         metrics={metrics}
         onUpdate={updateSettings}
         onReset={resetSettings}
+        onAllAIDataCleared={() => void companion.reloadHistory()}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      {/* Rotate-to-landscape prompt on portrait mobile screens (never during keyboard input) */}
+      <RotateDeviceOverlay
+        visible={showRotateOverlay}
+        canLockOrientation={viewport.canLockOrientation}
+        onRequestLandscape={viewport.requestLandscapeLock}
+        onDismissPortrait={() => setPortraitDismissed(true)}
       />
 
       {/* Progressive Loading Screen */}
@@ -189,3 +275,4 @@ export const AppShell: React.FC = () => {
     </main>
   );
 };
+

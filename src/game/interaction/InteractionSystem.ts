@@ -40,6 +40,12 @@ export class InteractionSystem {
     return this.discoveredRelicIds.size;
   }
 
+  getDiscoveredRelicTitles(): string[] {
+    return this.interactables
+      .filter((item) => item.def.isRelic && this.discoveredRelicIds.has(item.def.id))
+      .map((item) => item.def.title);
+  }
+
   getActivePrompt(): ActiveInteractablePrompt | null {
     if (!this.nearest) return null;
     const def = this.nearest.def;

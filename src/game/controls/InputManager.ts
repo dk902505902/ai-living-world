@@ -17,6 +17,7 @@ export class InputManager {
   private joyMag = 0;
 
   private keys = new Set<string>();
+  private inputBlocked = false;
   private readonly output: PlayerMoveInput = { moveX: 0, moveZ: 0, magnitude: 0 };
   private callbacks: InputActionCallbacks;
 
@@ -28,16 +29,42 @@ export class InputManager {
   }
 
   /**
+   * Blocks all movement and combat inputs while typing in chat or editing settings.
+   */
+  setInputBlocked(blocked: boolean): void {
+    this.inputBlocked = blocked;
+    if (blocked) {
+      this.keys.clear();
+      this.joyX = 0;
+      this.joyY = 0;
+      this.joyMag = 0;
+    }
+  }
+
+  /**
    * Called by the React VirtualJoystick component on pointer drag/release.
    * x: -1..1 (west..east), y: -1..1 (north..south)
    */
   setJoystickVector(x: number, y: number, magnitude: number): void {
+    if (this.inputBlocked) {
+      this.joyX = 0;
+      this.joyY = 0;
+      this.joyMag = 0;
+      return;
+    }
     this.joyX = x;
     this.joyY = y;
     this.joyMag = magnitude;
   }
 
   getMoveInput(): PlayerMoveInput {
+    if (this.inputBlocked || this.isEditingText()) {
+      this.output.moveX = 0;
+      this.output.moveZ = 0;
+      this.output.magnitude = 0;
+      return this.output;
+    }
+
     // Touchscreen joystick takes priority when active
     if (this.joyMag > 0.01) {
       this.output.moveX = this.joyX;
@@ -69,12 +96,34 @@ export class InputManager {
     return this.output;
   }
 
+  private isEditingText(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active) return false;
+    const tag = active.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable;
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
     if (e.repeat) return;
 
-    // Ignore if user is typing in an input
-    const tag = (e.target as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+    const target = e.target as HTMLElement | null;
+    const tag = target?.tagName;
+    if (
+      tag === 'INPUT' ||
+      tag === 'TEXTAREA' ||
+      tag === 'SELECT' ||
+      target?.isContentEditable ||
+      this.isEditingText()
+    ) {
+      return;
+    }
+
+    if (e.code === 'Escape') {
+      this.callbacks.onToggleSettings();
+      return;
+    }
+
+    if (this.inputBlocked) return;
 
     this.keys.add(e.code);
 
@@ -86,8 +135,6 @@ export class InputManager {
       this.callbacks.onInteract();
     } else if (e.code === 'KeyC') {
       this.callbacks.onCycleCamera();
-    } else if (e.code === 'Escape') {
-      this.callbacks.onToggleSettings();
     }
   };
 

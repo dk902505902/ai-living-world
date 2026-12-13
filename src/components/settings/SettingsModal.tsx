@@ -1,16 +1,21 @@
-import React from 'react';
-import { RotateCcw, Sliders, Volume2, VolumeX, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Bot, RotateCcw, Sliders, Volume2, VolumeX, X } from 'lucide-react';
 import { GameSettings, JoystickSize } from '../../game/core/GameStateTypes';
 import { PerformanceMetrics } from '../../game/core/PerformanceMonitor';
+import { AIProviderSettings } from '../../game/future-ai/components/AIProviderSettings';
 import { GRAPHICS_PRESETS, GraphicsQuality } from '../../game/rendering/GraphicsConfig';
 import { PWAInstallButton } from './PWAInstallButton';
 
+export type SettingsTab = 'game' | 'ai';
+
 interface SettingsModalProps {
   open: boolean;
+  initialTab?: SettingsTab;
   settings: GameSettings;
   metrics: PerformanceMetrics | null;
   onUpdate: (patch: Partial<GameSettings>) => void;
   onReset: () => void;
+  onAllAIDataCleared?: () => void;
   onClose: () => void;
 }
 
@@ -23,252 +28,302 @@ const JOYSTICK_SIZES: Array<{ value: JoystickSize; label: string }> = [
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  initialTab = 'game',
   settings,
   metrics,
   onUpdate,
   onReset,
+  onAllAIDataCleared,
   onClose,
 }) => {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+
+  // Sync tab whenever opened with an explicit target tab (e.g. from AI Companion gear link)
+  React.useEffect(() => {
+    if (open) {
+      setActiveTab(initialTab);
+    }
+  }, [open, initialTab]);
+
   if (!open) return null;
 
   const activePreset = GRAPHICS_PRESETS[settings.graphicsQuality];
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-2.5 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-heading"
     >
-      <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-xl bg-[#0e1120] border border-amber-200/25 shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
+      <div className="w-full max-w-2xl max-h-[92dvh] flex flex-col rounded-xl bg-[#0e1120] border border-amber-200/25 shadow-2xl overflow-hidden">
+        {/* Header with compact Game / AI Settings switcher for landscape mobile comfort */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2.5">
-            <Sliders className="w-4 h-4 text-amber-400" />
+            <Sliders className="w-4 h-4 text-amber-400 shrink-0" />
             <h2
               id="settings-heading"
-              className="font-display text-lg font-semibold tracking-wide text-amber-100"
+              className="font-display text-base sm:text-lg font-semibold tracking-wide text-amber-100 whitespace-nowrap"
             >
-              Dungeon Settings
+              Settings
             </h2>
           </div>
+
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-[#151a2f] border border-white/10">
+            <button
+              type="button"
+              onClick={() => setActiveTab('game')}
+              className={`min-h-[36px] px-3 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'game'
+                  ? 'bg-amber-500 text-[#0b0d17]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              Game &amp; Graphics
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ai')}
+              className={`min-h-[36px] px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                activeTab === 'ai'
+                  ? 'bg-cyan-400 text-[#0b0d17]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span>AI Settings</span>
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={onClose}
             aria-label="Close settings"
-            className="h-11 w-11 rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
+            className="h-11 w-11 rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Scrollable body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-6">
-          {/* Graphics Section */}
-          <section className="space-y-3">
-            <div className="flex items-baseline justify-between">
-              <h3 className="text-sm font-semibold text-amber-100">Adaptive Graphics</h3>
-              <span className="text-xs text-slate-400">4 GB RAM Mobile Ready</span>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2">
-              {QUALITY_ORDER.map((q) => {
-                const preset = GRAPHICS_PRESETS[q];
-                const selected = settings.graphicsQuality === q;
-                return (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => onUpdate({ graphicsQuality: q })}
-                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
-                      selected
-                        ? 'bg-amber-500 text-[#0b0d17] border-amber-300'
-                        : 'bg-[#151a2f] text-slate-200 border-white/10 hover:border-amber-300/40'
-                    }`}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-xs text-slate-400 leading-relaxed">{activePreset.description}</p>
-
-            <label className="flex items-center justify-between gap-3 py-1 cursor-pointer min-h-[44px]">
-              <div>
-                <div className="text-sm text-slate-200">Automatic Performance Fallback</div>
-                <div className="text-xs text-slate-400">
-                  Step down preset if frame rate drops below 24 FPS
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-5 py-4 space-y-6">
+          {activeTab === 'ai' ? (
+            <AIProviderSettings onAllAIDataCleared={onAllAIDataCleared} />
+          ) : (
+            <>
+              {/* Graphics Section */}
+              <section className="space-y-3">
+                <div className="flex items-baseline justify-between">
+                  <h3 className="text-sm font-semibold text-amber-100">Adaptive Graphics</h3>
+                  <span className="text-xs text-slate-400">4 GB RAM Mobile Ready</span>
                 </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.autoQualityFallback}
-                onChange={(e) => onUpdate({ autoQualityFallback: e.target.checked })}
-                className="h-5 w-5 accent-amber-500 cursor-pointer shrink-0"
-              />
-            </label>
 
-            <label className="flex items-center justify-between gap-3 py-1 cursor-pointer min-h-[44px]">
-              <div>
-                <div className="text-sm text-slate-200">Show Performance Overlay</div>
-                <div className="text-xs text-slate-400">
-                  Display live FPS, draw calls, and memory on HUD
+                <div className="grid grid-cols-3 gap-2">
+                  {QUALITY_ORDER.map((q) => {
+                    const preset = GRAPHICS_PRESETS[q];
+                    const selected = settings.graphicsQuality === q;
+                    return (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => onUpdate({ graphicsQuality: q })}
+                        className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                          selected
+                            ? 'bg-amber-500 text-[#0b0d17] border-amber-300'
+                            : 'bg-[#151a2f] text-slate-200 border-white/10 hover:border-amber-300/40'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={settings.showPerformanceStats}
-                onChange={(e) => onUpdate({ showPerformanceStats: e.target.checked })}
-                className="h-5 w-5 accent-amber-500 cursor-pointer shrink-0"
-              />
-            </label>
+                <p className="text-xs text-slate-400 leading-relaxed">{activePreset.description}</p>
 
-            {metrics && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-slate-400 font-mono-num">
-                <span>{metrics.fps} FPS</span>
-                <span aria-hidden="true">·</span>
-                <span>{metrics.drawCalls} calls</span>
-                <span aria-hidden="true">·</span>
-                <span>{metrics.triangles.toLocaleString()} tris</span>
-                {metrics.memoryMB !== null && (
-                  <>
+                <label className="flex items-center justify-between gap-3 py-1 cursor-pointer min-h-[44px]">
+                  <div>
+                    <div className="text-sm text-slate-200">Automatic Performance Fallback</div>
+                    <div className="text-xs text-slate-400">
+                      Step down preset if frame rate drops below 24 FPS
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.autoQualityFallback}
+                    onChange={(e) => onUpdate({ autoQualityFallback: e.target.checked })}
+                    className="h-5 w-5 accent-amber-500 cursor-pointer shrink-0"
+                  />
+                </label>
+
+                <label className="flex items-center justify-between gap-3 py-1 cursor-pointer min-h-[44px]">
+                  <div>
+                    <div className="text-sm text-slate-200">Show Performance Overlay</div>
+                    <div className="text-xs text-slate-400">
+                      Display live FPS, draw calls, and memory on HUD
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.showPerformanceStats}
+                    onChange={(e) => onUpdate({ showPerformanceStats: e.target.checked })}
+                    className="h-5 w-5 accent-amber-500 cursor-pointer shrink-0"
+                  />
+                </label>
+
+                {metrics && (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-slate-400 font-mono-num">
+                    <span>{metrics.fps} FPS</span>
                     <span aria-hidden="true">·</span>
-                    <span>{metrics.memoryMB} MB heap</span>
-                  </>
+                    <span>{metrics.drawCalls} calls</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{metrics.triangles.toLocaleString()} tris</span>
+                    {metrics.memoryMB !== null && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>{metrics.memoryMB} MB heap</span>
+                      </>
+                    )}
+                  </div>
                 )}
-              </div>
-            )}
-          </section>
+              </section>
 
-          <hr className="border-white/10" />
+              <hr className="border-white/10" />
 
-          {/* Camera Section */}
-          <section className="space-y-4">
-            <h3 className="text-sm font-semibold text-amber-100">Third-Person Camera</h3>
+              {/* Camera Section */}
+              <section className="space-y-4">
+                <h3 className="text-sm font-semibold text-amber-100">Third-Person Camera</h3>
 
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300">Camera Distance</span>
-                <span className="font-mono-num text-amber-300">
-                  {settings.cameraDistance.toFixed(1)} m
-                </span>
-              </div>
-              <input
-                type="range"
-                min={9}
-                max={18}
-                step={0.2}
-                value={settings.cameraDistance}
-                onChange={(e) => onUpdate({ cameraDistance: Number(e.target.value) })}
-                className="fantasy-slider w-full"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-300">Elevation Angle</span>
-                <span className="font-mono-num text-amber-300">
-                  {Math.round(settings.cameraAngleDeg)}°
-                </span>
-              </div>
-              <input
-                type="range"
-                min={38}
-                max={62}
-                step={1}
-                value={settings.cameraAngleDeg}
-                onChange={(e) => onUpdate({ cameraAngleDeg: Number(e.target.value) })}
-                className="fantasy-slider w-full"
-              />
-            </div>
-          </section>
-
-          <hr className="border-white/10" />
-
-          {/* Touch & Audio Section */}
-          <section className="space-y-4">
-            <h3 className="text-sm font-semibold text-amber-100">Controls & Audio</h3>
-
-            <div className="space-y-2">
-              <div className="text-xs text-slate-300">Virtual Joystick Size</div>
-              <div className="grid grid-cols-3 gap-2">
-                {JOYSTICK_SIZES.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => onUpdate({ joystickSize: opt.value })}
-                    className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                      settings.joystickSize === opt.value
-                        ? 'bg-indigo-600 text-white border-indigo-400'
-                        : 'bg-[#151a2f] text-slate-200 border-white/10 hover:border-indigo-400/40'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={() => onUpdate({ soundEnabled: !settings.soundEnabled })}
-                aria-label={settings.soundEnabled ? 'Mute sound effects' : 'Unmute sound effects'}
-                className="h-11 w-11 rounded-lg bg-[#151a2f] border border-white/10 flex items-center justify-center text-amber-200 shrink-0"
-              >
-                {settings.soundEnabled ? (
-                  <Volume2 className="w-5 h-5" />
-                ) : (
-                  <VolumeX className="w-5 h-5 text-slate-500" />
-                )}
-              </button>
-              <div className="flex-1 space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Sound Effects</span>
-                  <span className="font-mono-num text-amber-300">
-                    {settings.soundEnabled ? `${Math.round(settings.soundVolume * 100)}%` : 'Muted'}
-                  </span>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300">Camera Distance</span>
+                    <span className="font-mono-num text-amber-300">
+                      {settings.cameraDistance.toFixed(1)} m
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={9}
+                    max={18}
+                    step={0.2}
+                    value={settings.cameraDistance}
+                    onChange={(e) => onUpdate({ cameraDistance: Number(e.target.value) })}
+                    className="fantasy-slider w-full"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  disabled={!settings.soundEnabled}
-                  value={settings.soundVolume}
-                  onChange={(e) => onUpdate({ soundVolume: Number(e.target.value) })}
-                  className="fantasy-slider w-full disabled:opacity-40"
-                />
-              </div>
-            </div>
-          </section>
 
-          <hr className="border-white/10" />
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300">Elevation Angle</span>
+                    <span className="font-mono-num text-amber-300">
+                      {Math.round(settings.cameraAngleDeg)}°
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={38}
+                    max={62}
+                    step={1}
+                    value={settings.cameraAngleDeg}
+                    onChange={(e) => onUpdate({ cameraAngleDeg: Number(e.target.value) })}
+                    className="fantasy-slider w-full"
+                  />
+                </div>
+              </section>
 
-          {/* PWA App Section */}
-          <section className="space-y-3">
-            <h3 className="text-sm font-semibold text-amber-100">Install App (PWA)</h3>
-            <PWAInstallButton variant="full" />
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Phase 1 runs completely offline once cached. Future phases will introduce backend-powered AI civilizations and collaborative starship projects.
-            </p>
-          </section>
+              <hr className="border-white/10" />
+
+              {/* Touch & Audio Section */}
+              <section className="space-y-4">
+                <h3 className="text-sm font-semibold text-amber-100">Controls &amp; Audio</h3>
+
+                <div className="space-y-2">
+                  <div className="text-xs text-slate-300">Virtual Joystick Size</div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {JOYSTICK_SIZES.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onUpdate({ joystickSize: opt.value })}
+                        className={`min-h-[44px] px-3 py-2 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                          settings.joystickSize === opt.value
+                            ? 'bg-indigo-600 text-white border-indigo-400'
+                            : 'bg-[#151a2f] text-slate-200 border-white/10 hover:border-indigo-400/40'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onUpdate({ soundEnabled: !settings.soundEnabled })}
+                    aria-label={settings.soundEnabled ? 'Mute sound effects' : 'Unmute sound effects'}
+                    className="h-11 w-11 rounded-lg bg-[#151a2f] border border-white/10 flex items-center justify-center text-amber-200 shrink-0"
+                  >
+                    {settings.soundEnabled ? (
+                      <Volume2 className="w-5 h-5" />
+                    ) : (
+                      <VolumeX className="w-5 h-5 text-slate-500" />
+                    )}
+                  </button>
+                  <div className="flex-1 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-slate-300">Sound Effects</span>
+                      <span className="font-mono-num text-amber-300">
+                        {settings.soundEnabled ? `${Math.round(settings.soundVolume * 100)}%` : 'Muted'}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      disabled={!settings.soundEnabled}
+                      value={settings.soundVolume}
+                      onChange={(e) => onUpdate({ soundVolume: Number(e.target.value) })}
+                      className="fantasy-slider w-full disabled:opacity-40"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <hr className="border-white/10" />
+
+              {/* PWA App Section */}
+              <section className="space-y-3">
+                <h3 className="text-sm font-semibold text-amber-100">Install App (PWA)</h3>
+                <PWAInstallButton variant="full" />
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  The 3D dungeon works completely offline once cached. AI Companion chat requires an active internet connection and a locally configured provider in AI Settings.
+                </p>
+              </section>
+            </>
+          )}
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-t border-white/10 bg-[#0b0d17]">
-          <button
-            type="button"
-            onClick={onReset}
-            className="min-h-[44px] px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset Defaults</span>
-          </button>
+        <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-t border-white/10 bg-[#0b0d17] shrink-0">
+          {activeTab === 'game' ? (
+            <button
+              type="button"
+              onClick={onReset}
+              className="min-h-[42px] px-3 py-2 rounded-lg text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Game Defaults</span>
+            </button>
+          ) : (
+            <span className="text-[11px] text-slate-400">
+              Stored locally in IndexedDB
+            </span>
+          )}
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b0d17] text-sm font-semibold transition-colors whitespace-nowrap"
+            className="min-h-[42px] px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b0d17] text-sm font-semibold transition-colors whitespace-nowrap"
           >
             Resume Game
           </button>

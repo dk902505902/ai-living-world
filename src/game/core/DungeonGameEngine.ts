@@ -55,6 +55,8 @@ export class DungeonGameEngine {
   private cameraPresetIndex = 0;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private contextLost = false;
+  private inputBlocked = false;
+  private resizeObserver: ResizeObserver | null = null;
 
   constructor(
     container: HTMLElement,
@@ -184,7 +186,13 @@ export class DungeonGameEngine {
       this.audioSynth.setConfig(this.settings.soundEnabled, this.settings.soundVolume);
 
       window.addEventListener('resize', this.handleResize);
+      window.addEventListener('orientationchange', this.handleResize);
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
+
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resizeObserver = new ResizeObserver(() => this.handleResize());
+        this.resizeObserver.observe(this.container);
+      }
 
       this.callbacks.onLoadingProgress(96, 'Warming dungeon shaders...');
       if (!this.isSoftwareGl) {
@@ -217,13 +225,19 @@ export class DungeonGameEngine {
     return Math.min(window.devicePixelRatio || 1, maxRatio);
   }
 
+  setInputBlocked(blocked: boolean): void {
+    this.inputBlocked = blocked;
+    this.inputManager?.setInputBlocked(blocked);
+  }
+
   setJoystickVector(x: number, y: number, magnitude: number): void {
+    if (this.inputBlocked) return;
     this.audioSynth.unlock();
     this.inputManager?.setJoystickVector(x, y, magnitude);
   }
 
   triggerAction(): void {
-    if (this.disposed || this.paused) return;
+    if (this.disposed || this.paused || this.inputBlocked) return;
     this.audioSynth.unlock();
     if (!this.playerController.triggerAction()) return;
 
@@ -237,7 +251,7 @@ export class DungeonGameEngine {
   }
 
   triggerInteract(): void {
-    if (this.disposed || this.paused) return;
+    if (this.disposed || this.paused || this.inputBlocked) return;
     this.audioSynth.unlock();
     const result = this.interactionSystem.interact();
     if (!result) return;
@@ -349,6 +363,7 @@ export class DungeonGameEngine {
       roomSubtitle: room.subtitle,
       relicsFound: this.interactionSystem.getDiscoveredRelicCount(),
       totalRelics: this.interactionSystem.totalRelics,
+      discoveredRelics: this.interactionSystem.getDiscoveredRelicTitles(),
       activePrompt: this.interactionSystem.getActivePrompt(),
       cameraPresetLabel: CAMERA_PRESETS[this.cameraPresetIndex].label,
       activeQuality: this.settings.graphicsQuality,
@@ -473,7 +488,10 @@ export class DungeonGameEngine {
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('orientationchange', this.handleResize);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
 
     this.inputManager?.dispose();
     this.audioSynth.dispose();

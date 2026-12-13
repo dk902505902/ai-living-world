@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Settings } from 'lucide-react';
+import { Maximize2, Minimize2, Settings, Sparkles } from 'lucide-react';
 import {
   EngineHudSnapshot,
   GameSettings,
@@ -18,11 +18,18 @@ interface GameHUDProps {
   settings: GameSettings;
   metrics: PerformanceMetrics | null;
   notification: HudNotification | null;
+  compactLandscape: boolean;
+  controlsDisabled: boolean;
+  companionName: string;
+  aiReady: boolean;
+  chatOpen: boolean;
   onJoystickChange: (x: number, y: number, mag: number) => void;
   onAction: () => void;
   onInteract: () => void;
   onCycleCamera: () => void;
   onOpenSettings: () => void;
+  onToggleChat: () => void;
+  onRequestLandscapeLock: () => Promise<boolean>;
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -30,11 +37,18 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   settings,
   metrics,
   notification,
+  compactLandscape,
+  controlsDisabled,
+  companionName,
+  aiReady,
+  chatOpen,
   onJoystickChange,
   onAction,
   onInteract,
   onCycleCamera,
   onOpenSettings,
+  onToggleChat,
+  onRequestLandscapeLock,
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -50,6 +64,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     try {
       if (!document.fullscreenElement) {
         await document.documentElement.requestFullscreen();
+        void onRequestLandscapeLock();
       } else {
         await document.exitFullscreen();
       }
@@ -62,14 +77,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const staminaPct = Math.round((hud.stamina / hud.maxStamina) * 100);
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-3 sm:p-5">
+    <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between hud-safe-padding">
       <OfflineIndicator />
 
       {/* TOP BAR: Player Health & Room Status (Left) | Minimap & Controls (Right) */}
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex items-start justify-between gap-2.5">
         {/* Top-Left: Adventurer status */}
-        <div className="pointer-events-auto max-w-[230px] sm:max-w-[260px] rounded-xl bg-[#0b0d17]/82 border border-amber-200/20 px-3.5 py-2.5 shadow-lg">
-          <div className="flex items-baseline justify-between gap-3">
+        <div
+          className={`pointer-events-auto rounded-xl bg-[#0b0d17]/82 border border-amber-200/20 shadow-lg ${
+            compactLandscape
+              ? 'max-w-[205px] px-2.5 py-1.5'
+              : 'max-w-[230px] sm:max-w-[260px] px-3.5 py-2.5'
+          }`}
+        >
+          <div className="flex items-baseline justify-between gap-2.5">
             <span className="font-display text-xs sm:text-sm font-semibold text-amber-100 truncate">
               {hud.roomName}
             </span>
@@ -79,7 +100,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           {/* Health bar */}
-          <div className="mt-1.5 h-2 w-full rounded-full bg-slate-900 border border-white/10 overflow-hidden">
+          <div className="mt-1 h-2 w-full rounded-full bg-slate-900 border border-white/10 overflow-hidden">
             <div
               className="h-full bg-gradient-to-r from-red-700 via-red-500 to-amber-500 transition-[width] duration-150"
               style={{ width: `${healthPct}%` }}
@@ -95,7 +116,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           {/* Quiet unboxed metadata line */}
-          <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-slate-300/90 whitespace-nowrap">
+          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-300/90 whitespace-nowrap">
             <span>
               Relics{' '}
               <strong className="font-mono-num text-amber-200">
@@ -112,7 +133,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           {/* Optional live performance metrics when enabled in Settings */}
           {settings.showPerformanceStats && metrics && (
-            <div className="mt-1.5 pt-1.5 border-t border-white/10 flex items-center gap-2 text-[10px] font-mono-num text-slate-300 whitespace-nowrap">
+            <div className="mt-1 pt-1 border-t border-white/10 flex items-center gap-2 text-[10px] font-mono-num text-slate-300 whitespace-nowrap">
               <span className={metrics.fps >= 28 ? 'text-emerald-300' : 'text-amber-300'}>
                 {metrics.fps} FPS
               </span>
@@ -129,9 +150,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* Top-Right: Actions & Minimap */}
-        <div className="pointer-events-auto flex items-start gap-2.5">
-          <div className="flex flex-col sm:flex-row items-end sm:items-center gap-2">
+        <div className="pointer-events-auto flex items-start gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <PWAInstallButton variant="compact" />
+
+            <button
+              type="button"
+              onClick={onToggleChat}
+              aria-label={chatOpen ? `Close ${companionName} chat` : `Open ${companionName} AI Companion`}
+              title={companionName}
+              className={`h-11 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-medium active:scale-95 transition-transform ${
+                chatOpen
+                  ? 'bg-cyan-500/25 border-cyan-300/60 text-cyan-100'
+                  : aiReady
+                    ? 'bg-[#0b0d17]/82 border-cyan-300/40 text-cyan-100 hover:border-cyan-300/70'
+                    : 'bg-[#0b0d17]/82 border-amber-200/20 text-amber-100 hover:border-amber-300/50'
+              }`}
+            >
+              <Sparkles className="w-4 h-4 text-cyan-300 shrink-0" />
+              <span className="hidden sm:inline font-display tracking-wide">{companionName}</span>
+            </button>
 
             {typeof document !== 'undefined' && document.fullscreenEnabled && (
               <button
@@ -164,6 +202,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             playerX={hud.playerX}
             playerZ={hud.playerZ}
             playerYaw={hud.playerYaw}
+            compact={compactLandscape}
           />
         </div>
       </div>
@@ -172,7 +211,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {notification && (
         <div
           key={notification.id}
-          className="pointer-events-none fixed top-[92px] sm:top-5 left-1/2 -translate-x-1/2 z-30 max-w-[90vw] sm:max-w-md rounded-lg bg-[#0b0d17]/90 border border-amber-300/35 px-4 py-2.5 text-center shadow-xl"
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 max-w-[80vw] sm:max-w-md rounded-lg bg-[#0b0d17]/90 border border-amber-300/35 px-3.5 py-2 text-center shadow-xl ${
+            compactLandscape ? 'top-2.5' : 'top-[92px] sm:top-5'
+          }`}
         >
           <div className="font-display text-xs sm:text-sm font-semibold text-amber-200">
             {notification.title}
@@ -184,27 +225,36 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* BOTTOM CONTROLS: Virtual Joystick (Left) | Action & Interact (Right) */}
-      <div className="flex items-end justify-between gap-4 pb-1 sm:pb-2">
+      <div className="flex items-end justify-between gap-4">
         <div className="pointer-events-auto">
-          <VirtualJoystick size={settings.joystickSize} onChange={onJoystickChange} />
+          <VirtualJoystick
+            size={settings.joystickSize}
+            compactLandscape={compactLandscape}
+            disabled={controlsDisabled}
+            onChange={onJoystickChange}
+          />
         </div>
 
-        {/* Quiet desktop keyboard legend (hidden on mobile screens) */}
-        <div className="hidden md:flex items-center gap-2 text-[11px] text-slate-300/75 bg-[#0b0d17]/75 border border-white/10 rounded-lg px-3 py-1.5 mb-2 whitespace-nowrap">
-          <span>WASD Move</span>
-          <span aria-hidden="true">·</span>
-          <span>Space Slash</span>
-          <span aria-hidden="true">·</span>
-          <span>E Use</span>
-          <span aria-hidden="true">·</span>
-          <span>C Camera</span>
-        </div>
+        {/* Quiet desktop keyboard legend (hidden on compact mobile screens) */}
+        {!compactLandscape && (
+          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-300/75 bg-[#0b0d17]/75 border border-white/10 rounded-lg px-3 py-1.5 mb-2 whitespace-nowrap">
+            <span>WASD Move</span>
+            <span aria-hidden="true">·</span>
+            <span>Space Slash</span>
+            <span aria-hidden="true">·</span>
+            <span>E Use</span>
+            <span aria-hidden="true">·</span>
+            <span>C Camera</span>
+          </div>
+        )}
 
         <div className="pointer-events-auto">
           <ActionControls
             actionCooldownNorm={hud.actionCooldownNorm}
             activePrompt={hud.activePrompt}
             cameraPresetLabel={hud.cameraPresetLabel}
+            compactLandscape={compactLandscape}
+            disabled={controlsDisabled}
             onAction={onAction}
             onInteract={onInteract}
             onCycleCamera={onCycleCamera}

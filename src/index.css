@@ -7,6 +7,7 @@
   #root {
     width: 100%;
     height: 100%;
+    height: 100dvh;
     margin: 0;
     padding: 0;
     overflow: hidden;
@@ -19,6 +20,18 @@
     user-select: none;
     -webkit-user-select: none;
   }
+}
+
+.hud-safe-padding {
+  padding-top: max(0.65rem, env(safe-area-inset-top));
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+
+.allow-text-select {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .font-display {

@@ -6,6 +6,8 @@ interface ActionControlsProps {
   actionCooldownNorm: number;
   activePrompt: ActiveInteractablePrompt | null;
   cameraPresetLabel: string;
+  compactLandscape?: boolean;
+  disabled?: boolean;
   onAction: () => void;
   onInteract: () => void;
   onCycleCamera: () => void;
@@ -21,6 +23,8 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
   actionCooldownNorm,
   activePrompt,
   cameraPresetLabel,
+  compactLandscape = false,
+  disabled = false,
   onAction,
   onInteract,
   onCycleCamera,
@@ -30,7 +34,9 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
 
   return (
     <div
-      className="game-touch-surface flex flex-col items-end gap-3"
+      className={`game-touch-surface flex flex-col items-end gap-2 ${
+        disabled ? 'opacity-45 pointer-events-none' : ''
+      }`}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Contextual interaction label above buttons when near an object */}
@@ -40,18 +46,20 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
         </div>
       )}
 
-      <div className="flex items-end gap-3.5">
-        {/* Camera preset button (48x48 touch target) */}
+      <div className={`flex items-end ${compactLandscape ? 'gap-2.5' : 'gap-3.5'}`}>
+        {/* Camera preset button (>= 44x44 touch target) */}
         <button
           type="button"
+          disabled={disabled}
           onPointerDown={(e) => {
+            if (disabled) return;
             e.preventDefault();
             e.stopPropagation();
             onCycleCamera();
           }}
           aria-label={`Camera view: ${cameraPresetLabel}`}
           title={`Camera: ${cameraPresetLabel} (C)`}
-          className="game-touch-surface h-12 w-12 rounded-full bg-[#0b0d17]/82 border border-amber-200/25 flex flex-col items-center justify-center text-[#e2d9c8] active:scale-95 transition-transform"
+          className="game-touch-surface h-11 w-11 sm:h-12 sm:w-12 rounded-full bg-[#0b0d17]/82 border border-amber-200/25 flex flex-col items-center justify-center text-[#e2d9c8] active:scale-95 transition-transform"
         >
           <Camera className="w-4 h-4 text-amber-300/90" />
           <span className="text-[9px] font-medium leading-none mt-0.5 text-slate-300">
@@ -59,16 +67,20 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           </span>
         </button>
 
-        {/* Secondary Interact button (60x60 touch target) */}
+        {/* Secondary Interact button */}
         <button
           type="button"
+          disabled={disabled}
           onPointerDown={(e) => {
+            if (disabled) return;
             e.preventDefault();
             e.stopPropagation();
             onInteract();
           }}
           aria-label={activePrompt ? activePrompt.actionLabel : 'Interact'}
-          className={`game-touch-surface relative h-[62px] w-[62px] rounded-full border-2 flex flex-col items-center justify-center active:scale-95 transition-transform ${
+          className={`game-touch-surface relative ${
+            compactLandscape ? 'h-[54px] w-[54px]' : 'h-[62px] w-[62px]'
+          } rounded-full border-2 flex flex-col items-center justify-center active:scale-95 transition-transform ${
             canInteract
               ? 'bg-gradient-to-b from-indigo-500 to-indigo-800 border-amber-300 text-amber-50 shadow-[0_0_20px_rgba(99,102,241,0.55)]'
               : 'bg-[#121629]/80 border-slate-400/25 text-slate-400'
@@ -80,16 +92,20 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           </span>
         </button>
 
-        {/* Primary Action button — Sword Slash / Dash (76x76 touch target) */}
+        {/* Primary Action button — Sword Slash / Dash */}
         <button
           type="button"
+          disabled={disabled}
           onPointerDown={(e) => {
+            if (disabled) return;
             e.preventDefault();
             e.stopPropagation();
             onAction();
           }}
           aria-label="Sword slash action"
-          className={`game-touch-surface relative h-[76px] w-[76px] rounded-full border-2 flex flex-col items-center justify-center active:scale-95 transition-transform ${
+          className={`game-touch-surface relative ${
+            compactLandscape ? 'h-[66px] w-[66px]' : 'h-[76px] w-[76px]'
+          } rounded-full border-2 flex flex-col items-center justify-center active:scale-95 transition-transform ${
             onCooldown
               ? 'bg-[#251a14]/88 border-amber-700/50 text-amber-300/60'
               : 'bg-gradient-to-b from-amber-500 to-orange-700 border-amber-200 text-amber-50 shadow-[0_0_24px_rgba(234,88,12,0.45)]'
@@ -113,7 +129,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
               />
             </svg>
           )}
-          <Sword className="w-6 h-6" />
+          <Sword className={compactLandscape ? 'w-5 h-5' : 'w-6 h-6'} />
           <span className="text-[11px] font-semibold tracking-tight mt-0.5">
             Slash
           </span>

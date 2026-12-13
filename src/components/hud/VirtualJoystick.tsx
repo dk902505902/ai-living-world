@@ -3,6 +3,8 @@ import { JoystickSize } from '../../game/core/GameStateTypes';
 
 interface VirtualJoystickProps {
   size: JoystickSize;
+  compactLandscape?: boolean;
+  disabled?: boolean;
   onChange: (x: number, y: number, magnitude: number) => void;
 }
 
@@ -16,8 +18,19 @@ const SIZE_MAP: Record<JoystickSize, { outer: number; knob: number; maxDist: num
  * Brawl Stars-inspired multi-touch 360-degree virtual joystick.
  * Captures its own pointerId so movement and right-side buttons work simultaneously.
  */
-export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ size, onChange }) => {
-  const dims = SIZE_MAP[size];
+export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({
+  size,
+  compactLandscape = false,
+  disabled = false,
+  onChange,
+}) => {
+  const baseDims = SIZE_MAP[size];
+  const scale = compactLandscape ? 0.86 : 1;
+  const dims = {
+    outer: Math.round(baseDims.outer * scale),
+    knob: Math.round(baseDims.knob * scale),
+    maxDist: Math.round(baseDims.maxDist * scale),
+  };
   const zoneRef = useRef<HTMLDivElement>(null);
   const pointerIdRef = useRef<number | null>(null);
   const centerRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -27,6 +40,10 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ size, onChange
 
   const updateFromClientPos = useCallback(
     (clientX: number, clientY: number) => {
+      if (disabled) {
+        onChange(0, 0, 0);
+        return;
+      }
       const dx = clientX - centerRef.current.x;
       const dy = clientY - centerRef.current.y;
       const dist = Math.hypot(dx, dy);
@@ -49,11 +66,11 @@ export const VirtualJoystick: React.FC<VirtualJoystickProps> = ({ size, onChange
       const ny = Math.sin(angle);
       onChange(nx, ny, Math.min(1, normMag));
     },
-    [dims.maxDist, onChange]
+    [dims.maxDist, disabled, onChange]
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (pointerIdRef.current !== null) return;
+    if (disabled || pointerIdRef.current !== null) return;
     e.preventDefault();
     e.stopPropagation();
 

@@ -1,31 +1,32 @@
 /**
- * FUTURE PHASE EXTENSION CONTRACT — AI Provider Management (Not Active in Phase 1)
+ * AI Provider Extension Contracts — AI Living World (Phase 2+)
  *
- * All AI requests in future phases MUST route through a secure backend proxy.
- * API keys must NEVER be stored in frontend bundles, browser storage, or game assets.
+ * Phase 2 stores user-configured provider definitions and API keys locally in browser
+ * IndexedDB (`ai-living-world-ai`) and sends HTTPS requests directly from the browser
+ * to the configured AI provider endpoint (starting with OpenRouter).
+ *
+ * API keys are NEVER committed to source code, stored in localStorage, or routed through Render.
+ * Future NPC civilization phases will reuse this same provider & fallback architecture
+ * while validating any proposed world actions through deterministic simulation rules.
  */
 
 export type SupportedAIProviderId =
-  | 'google-gemini'
   | 'openrouter'
-  | 'groq'
   | 'openai-compatible'
-  | 'custom-backend';
+  | 'google-gemini'
+  | 'groq';
 
 export interface AIProviderRoutingPolicy {
   primaryProvider: SupportedAIProviderId;
   primaryModelId: string;
-  fallbackChain: Array<{
-    provider: SupportedAIProviderId;
-    modelId: string;
-  }>;
+  fallbackModelIds: string[];
   maxTokensPerRequest: number;
-  dailyTokenBudget: number;
   timeoutMs: number;
+  maxRetries: number;
 }
 
 export interface AIInferenceRequest {
-  npcId: string;
+  actorId: string;
   contextSummary: string;
   prompt: string;
   allowedActionTypes: string[];
@@ -33,20 +34,19 @@ export interface AIInferenceRequest {
 }
 
 export interface AIInferenceResponse {
-  providerUsed: SupportedAIProviderId;
+  providerUsed: string;
   modelUsed: string;
   replyText: string;
   proposedActions: Array<{
     actionType: string;
     parameters: Record<string, unknown>;
   }>;
-  tokensUsed: number;
+  tokensUsed?: number;
 }
 
 /**
- * Future client adapter that talks exclusively to authenticated backend endpoints.
+ * Extensible client interface for Phase 2 direct browser adapters and future NPC systems.
  */
-export interface BackendAIProviderClient {
-  requestNPCDecision(request: AIInferenceRequest): Promise<AIInferenceResponse>;
-  getActivePolicy(): Promise<AIProviderRoutingPolicy>;
+export interface AIProviderClientContract {
+  requestDecision(request: AIInferenceRequest): Promise<AIInferenceResponse>;
 }

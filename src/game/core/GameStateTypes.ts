@@ -37,6 +37,7 @@ export interface EngineHudSnapshot {
   roomSubtitle: string;
   relicsFound: number;
   totalRelics: number;
+  discoveredRelics: string[];
   activePrompt: ActiveInteractablePrompt | null;
   cameraPresetLabel: string;
   activeQuality: GraphicsQuality;
