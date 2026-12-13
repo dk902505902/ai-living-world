@@ -11,14 +11,22 @@ import {
 } from '../game/core/GameStateTypes';
 import { PerformanceMetrics } from '../game/core/PerformanceMonitor';
 import { AICompanionPanel } from '../game/future-ai/components/AICompanionPanel';
+import { CharacterChatPanel } from '../game/future-ai/components/CharacterChatPanel';
 import { useAICompanion } from '../game/future-ai/hooks/useAICompanion';
+import { useLeadershipChat } from '../game/future-ai/hooks/useLeadershipChat';
+import { LeadershipCharacterId } from '../game/future-ai/types/LeadershipAITypes';
 import { GraphicsQuality } from '../game/rendering/GraphicsConfig';
 import { PLAYER_SPAWN } from '../game/world/DungeonMapData';
+import { WeatherType } from '../game/world/weather/WeatherTypes';
 import { useGameSettings } from '../hooks/useGameSettings';
 import { useViewportOrientation } from '../hooks/useViewportOrientation';
 
 const INITIAL_HUD: EngineHudSnapshot = {
+  regionId: 'dungeon',
+  regionName: 'Ancient Dungeon',
+  isOutdoor: false,
   playerX: PLAYER_SPAWN.x,
+  playerY: 0,
   playerZ: PLAYER_SPAWN.z,
   playerYaw: Math.PI,
   playerState: 'idle',
@@ -30,18 +38,46 @@ const INITIAL_HUD: EngineHudSnapshot = {
   roomId: 'vestibule',
   roomName: 'Entrance Vestibule',
   roomSubtitle: 'Threshold of the Ancient Vault',
+  nearbyLandmarks: ['Expedition Ledger', 'Grand Torch Corridor'],
+  dungeonExitOpen: false,
   relicsFound: 0,
-  totalRelics: 5,
+  totalRelics: 8,
   discoveredRelics: [],
   activePrompt: null,
   cameraPresetLabel: 'Standard',
   activeQuality: 'high',
+  clock: {
+    dayCount: 1,
+    timeMinutes: 9.5 * 60,
+    hours: 9,
+    minutes: 30,
+    formattedTime: '09:30',
+    phase: 'morning',
+    phaseLabel: 'Morning',
+    isNight: false,
+    timeScale: 1,
+  },
+  weather: {
+    current: 'sunny',
+    target: 'sunny',
+    transitionProgress: 1,
+    label: 'Sunny',
+    description: 'Clear sky with warm light',
+    intensity: 0.05,
+    windStrength: 0.18,
+    wetness: 0,
+    snowCoverage: 0,
+    frozenFactor: 0,
+    cloudCover: 0.08,
+    lightningFlash: 0,
+    autoCycleEnabled: true,
+  },
 };
 
 /**
  * Top-level application shell bridging the isolated Three.js WebGL canvas container
- * with the minimal fantasy HUD, AETHER AI companion, settings modal, landscape guard,
- * and loading/error screens.
+ * with the minimal fantasy HUD, AETHER companion, Mayor Aldric & Commander Lyra AI chats,
+ * settings modal (Game / AI Providers / AI Citizens), landscape guard, and region fades.
  */
 export const AppShell: React.FC = () => {
   const { settings, updateSettings, resetSettings } = useGameSettings();
@@ -64,13 +100,21 @@ export const AppShell: React.FC = () => {
   }));
   const [metrics, setMetrics] = useState<PerformanceMetrics | null>(null);
   const [notification, setNotification] = useState<HudNotification | null>(null);
+  const [transitionState, setTransitionState] = useState<{ active: boolean; label: string }>({
+    active: false,
+    label: '',
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('game');
   const [chatOpen, setChatOpen] = useState(false);
+  const [activeCharacterChat, setActiveCharacterChat] = useState<LeadershipCharacterId | null>(
+    null
+  );
   const [chatInputFocused, setChatInputFocused] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
 
-  // Reset portrait dismissal if user rotates back to landscape
+  const leadershipChat = useLeadershipChat(activeCharacterChat);
+
   useEffect(() => {
     if (!viewport.isPortrait) {
       setPortraitDismissed(false);
@@ -88,7 +132,7 @@ export const AppShell: React.FC = () => {
     }, 4200);
   }, []);
 
-  // Mount Three.js engine once per bootKey (never tears down on HUD/chat/settings/orientation updates)
+  // Mount Three.js engine once per bootKey
   useEffect(() => {
     const mountEl = canvasMountRef.current;
     if (!mountEl) return;
@@ -125,6 +169,16 @@ export const AppShell: React.FC = () => {
         setSettingsTab('game');
         setSettingsOpen((prev) => !prev);
       },
+      onTransitionState: (active, label) => {
+        setTransitionState({ active, label: label ?? '' });
+        if (active) {
+          setActiveCharacterChat(null);
+        }
+      },
+      onOpenCharacterChat: (charId) => {
+        setChatOpen(false);
+        setActiveCharacterChat(charId);
+      },
     });
 
     engineRef.current = engine;
@@ -139,13 +193,16 @@ export const AppShell: React.FC = () => {
     };
   }, [bootKey, showNotification, updateSettings]);
 
-  // Push live settings changes into the running 3D engine without remounting WebGL
+  // Keep NPC talking animation synced with open leadership chat drawer
+  useEffect(() => {
+    engineRef.current?.setNpcTalking(activeCharacterChat);
+  }, [activeCharacterChat]);
+
   useEffect(() => {
     initialSettingsRef.current = settings;
     engineRef.current?.updateSettings(settings);
   }, [settings]);
 
-  // Block game movement/attack inputs whenever Settings is open or typing in chat/inputs
   const controlsDisabled = settingsOpen || chatInputFocused || viewport.isInputFocused;
   useEffect(() => {
     engineRef.current?.setInputBlocked(controlsDisabled);
@@ -182,6 +239,49 @@ export const AppShell: React.FC = () => {
     setSettingsOpen(true);
   }, []);
 
+  const handleOpenCitizenSettingsFromChat = useCallback(() => {
+    setActiveCharacterChat(null);
+    setSettingsTab('citizens');
+    setSettingsOpen(true);
+  }, []);
+
+  const handleToggleCompanionChat = useCallback(() => {
+    setActiveCharacterChat(null);
+    setChatOpen((prev) => !prev);
+  }, []);
+
+  const handleSendCompanionMessage = useCallback(
+    async (text: string, fallbackHud: EngineHudSnapshot) => {
+      const liveHud = engineRef.current?.getLiveHudSnapshot() ?? fallbackHud;
+      return companion.sendMessage(text, liveHud);
+    },
+    [companion]
+  );
+
+  const handleSendLeadershipMessage = useCallback(
+    async (text: string, fallbackHud: EngineHudSnapshot) => {
+      const liveHud = engineRef.current?.getLiveHudSnapshot() ?? fallbackHud;
+      return leadershipChat.sendMessage(text, liveHud);
+    },
+    [leadershipChat]
+  );
+
+  const handleSetWorldTimeHours = useCallback((hours: number) => {
+    engineRef.current?.setWorldTimeHours(hours);
+  }, []);
+
+  const handleSetWorldTimeScale = useCallback((scale: number) => {
+    engineRef.current?.setWorldTimeScale(scale);
+  }, []);
+
+  const handleSetWeather = useCallback((weather: WeatherType, instant?: boolean) => {
+    engineRef.current?.setWeather(weather, instant);
+  }, []);
+
+  const handleSetWeatherAutoCycle = useCallback((enabled: boolean) => {
+    engineRef.current?.setWeatherAutoCycle(enabled);
+  }, []);
+
   const showRotateOverlay =
     viewport.shouldShowRotatePrompt &&
     !portraitDismissed &&
@@ -213,7 +313,7 @@ export const AppShell: React.FC = () => {
           onInteract={handleInteract}
           onCycleCamera={handleCycleCamera}
           onOpenSettings={() => handleOpenSettings('game')}
-          onToggleChat={() => setChatOpen((prev) => !prev)}
+          onToggleChat={handleToggleCompanionChat}
           onRequestLandscapeLock={viewport.requestLandscapeLock}
         />
       )}
@@ -233,7 +333,7 @@ export const AppShell: React.FC = () => {
           visualOffsetTop={viewport.visualOffsetTop}
           isKeyboardOpen={viewport.isKeyboardOpen}
           compactLandscape={viewport.isCompactLandscape}
-          onSendMessage={companion.sendMessage}
+          onSendMessage={handleSendCompanionMessage}
           onStopGeneration={companion.stopGeneration}
           onResetConversation={companion.resetConversation}
           onClearError={companion.clearError}
@@ -243,19 +343,68 @@ export const AppShell: React.FC = () => {
         />
       )}
 
-      {/* Settings Drawer / Modal (Game & Graphics + AI Settings) */}
+      {/* Dedicated Mayor Aldric / Commander Lyra AI Chat Panel */}
+      {isReady && !errorMessage && (
+        <CharacterChatPanel
+          characterId={activeCharacterChat}
+          messages={leadershipChat.messages}
+          memories={leadershipChat.memories}
+          isGenerating={leadershipChat.isGenerating}
+          statusMessage={leadershipChat.statusMessage}
+          errorMessage={leadershipChat.errorMessage}
+          readiness={leadershipChat.readiness}
+          hud={hud}
+          visualHeight={viewport.visualHeight}
+          visualOffsetTop={viewport.visualOffsetTop}
+          isKeyboardOpen={viewport.isKeyboardOpen}
+          compactLandscape={viewport.isCompactLandscape}
+          onSendMessage={handleSendLeadershipMessage}
+          onStopGeneration={leadershipChat.stopGeneration}
+          onResetChat={leadershipChat.resetChat}
+          onClearMemory={leadershipChat.clearMemory}
+          onClearError={leadershipChat.clearError}
+          onOpenCitizenSettings={handleOpenCitizenSettingsFromChat}
+          onClose={() => setActiveCharacterChat(null)}
+          onInputFocusChange={setChatInputFocused}
+        />
+      )}
+
+      {/* Smooth Region Transition Crossfade (Dungeon <-> Forest <-> Oakridge Village) */}
+      <div
+        aria-hidden={!transitionState.active}
+        className={`pointer-events-none fixed inset-0 z-40 flex items-center justify-center bg-[#090c14] transition-opacity duration-200 ${
+          transitionState.active ? 'opacity-100' : 'opacity-0'
+        }`}
+      >
+        {transitionState.label && (
+          <p className="font-display text-sm sm:text-base tracking-wide text-amber-100/95">
+            {transitionState.label}
+          </p>
+        )}
+      </div>
+
+      {/* Settings Drawer / Modal (Game + AI Providers + AI Citizens) */}
       <SettingsModal
         open={settingsOpen}
         initialTab={settingsTab}
         settings={settings}
         metrics={metrics}
+        worldClock={hud.clock}
+        worldWeather={hud.weather}
         onUpdate={updateSettings}
         onReset={resetSettings}
-        onAllAIDataCleared={() => void companion.reloadHistory()}
+        onSetWorldTimeHours={handleSetWorldTimeHours}
+        onSetWorldTimeScale={handleSetWorldTimeScale}
+        onSetWeather={handleSetWeather}
+        onSetWeatherAutoCycle={handleSetWeatherAutoCycle}
+        onAllAIDataCleared={() => {
+          void companion.reloadHistory();
+          leadershipChat.reload();
+        }}
         onClose={() => setSettingsOpen(false)}
       />
 
-      {/* Rotate-to-landscape prompt on portrait mobile screens (never during keyboard input) */}
+      {/* Rotate-to-landscape prompt on portrait mobile screens */}
       <RotateDeviceOverlay
         visible={showRotateOverlay}
         canLockOrientation={viewport.canLockOrientation}
@@ -275,4 +424,3 @@ export const AppShell: React.FC = () => {
     </main>
   );
 };
-

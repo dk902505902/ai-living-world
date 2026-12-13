@@ -14,6 +14,7 @@ export interface PlayerMoveInput {
 
 export interface PlayerSnapshot {
   x: number;
+  y: number;
   z: number;
   yaw: number;
   velocityX: number;
@@ -28,7 +29,7 @@ export interface PlayerSnapshot {
 
 /**
  * Controls the 3D fantasy adventurer: 360-degree movement, acceleration,
- * shortest-angle yaw rotation, collision sliding, dash-slash action, and stamina.
+ * shortest-angle yaw rotation, collision sliding, terrain grounding, dash-slash action, and stamina.
  */
 export class PlayerController {
   readonly position = new THREE.Vector3(PLAYER_SPAWN.x, 0, PLAYER_SPAWN.z);
@@ -52,6 +53,7 @@ export class PlayerController {
   private readonly playerRadius = 0.44;
   private readonly walkSpeed = 3.2;
   private readonly runSpeed = 6.2;
+  private groundHeightFn: (x: number, z: number) => number = () => 0;
 
   constructor(
     readonly model: PlayerModel,
@@ -59,6 +61,27 @@ export class PlayerController {
   ) {
     this.model.root.position.copy(this.position);
     this.model.root.rotation.y = this.yaw;
+  }
+
+  setGroundHeightProvider(fn: (x: number, z: number) => number): void {
+    this.groundHeightFn = fn;
+    this.position.y = fn(this.position.x, this.position.z);
+    this.model.root.position.copy(this.position);
+  }
+
+  teleport(x: number, z: number, yaw: number): void {
+    const resolved = this.collision.resolveMovement(x, z, this.playerRadius);
+    const y = this.groundHeightFn(resolved.x, resolved.z);
+    this.position.set(resolved.x, y, resolved.z);
+    this.velocity.set(0, 0, 0);
+    this.yaw = yaw;
+    this.actionTimer = 0;
+    this.model.root.position.copy(this.position);
+    this.model.root.rotation.y = this.yaw;
+  }
+
+  setHealth(value: number): void {
+    this.health = THREE.MathUtils.clamp(value, 1, this.maxHealth);
   }
 
   /**
@@ -88,7 +111,6 @@ export class PlayerController {
     input: PlayerMoveInput,
     onFootstep?: () => void
   ): void {
-    // Cooldowns & stamina regeneration
     if (this.actionCooldown > 0) {
       this.actionCooldown = Math.max(0, this.actionCooldown - dt);
     }
@@ -101,28 +123,27 @@ export class PlayerController {
       this.actionTimer = Math.max(0, this.actionTimer - dt);
     }
 
-    // Regenerate stamina smoothly when not lunging
     if (!isActing) {
       this.stamina = Math.min(this.maxStamina, this.stamina + dt * 26);
     }
 
-    // Desired velocity from 360-degree joystick / keyboard vector
     let targetVx = 0;
     let targetVz = 0;
     const mag = Math.min(1, Math.max(0, input.magnitude));
 
     if (isActing) {
-      // Forward lunge impulse in current facing direction
       const progress = 1 - this.actionTimer / this.actionDuration;
       const lungeSpeed = progress < 0.55 ? 7.6 : 1.5;
       targetVx = Math.sin(this.yaw) * lungeSpeed;
       targetVz = Math.cos(this.yaw) * lungeSpeed;
     } else if (mag > 0.04) {
-      const speed = mag > 0.65 ? THREE.MathUtils.lerp(this.walkSpeed, this.runSpeed, (mag - 0.65) / 0.35) : this.walkSpeed * (mag / 0.65);
+      const speed =
+        mag > 0.65
+          ? THREE.MathUtils.lerp(this.walkSpeed, this.runSpeed, (mag - 0.65) / 0.35)
+          : this.walkSpeed * (mag / 0.65);
       targetVx = input.moveX * speed;
       targetVz = input.moveZ * speed;
 
-      // Smooth shortest-angle yaw rotation toward movement direction
       const targetYaw = Math.atan2(input.moveX, input.moveZ);
       let deltaYaw = targetYaw - this.yaw;
       while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
@@ -130,7 +151,6 @@ export class PlayerController {
       this.yaw += deltaYaw * (1 - Math.exp(-15 * dt));
     }
 
-    // Smooth velocity damping (responsive feel on mobile thumbstick)
     const accelLambda = isActing ? 18 : mag > 0.04 ? 14 : 16;
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, targetVx, accelLambda, dt);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, targetVz, accelLambda, dt);
@@ -142,7 +162,10 @@ export class PlayerController {
     this.position.x = resolved.x;
     this.position.z = resolved.z;
 
-    // Determine animation state
+    // Smoothly track terrain elevation outdoors (0 underground)
+    const targetY = this.groundHeightFn(this.position.x, this.position.z);
+    this.position.y = THREE.MathUtils.damp(this.position.y, targetY, 18, dt);
+
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     if (isActing) {
       this.state = 'action';
@@ -156,7 +179,6 @@ export class PlayerController {
       this.state = 'idle';
     }
 
-    // Footstep cadence callback
     if (this.state === 'walk' || this.state === 'run') {
       const stepDist = this.state === 'run' ? 1.85 : 1.45;
       this.footstepAccum += horizSpeed * dt;
@@ -168,8 +190,7 @@ export class PlayerController {
       this.footstepAccum = 0.6;
     }
 
-    // Sync Three.js model transform & procedural animations
-    this.model.root.position.set(this.position.x, 0, this.position.z);
+    this.model.root.position.set(this.position.x, this.position.y, this.position.z);
     this.model.root.rotation.y = this.yaw;
 
     const actionProgress = isActing ? 1 - this.actionTimer / this.actionDuration : 0;
@@ -180,6 +201,7 @@ export class PlayerController {
   getSnapshot(): PlayerSnapshot {
     return {
       x: this.position.x,
+      y: this.position.y,
       z: this.position.z,
       yaw: this.yaw,
       velocityX: this.velocity.x,

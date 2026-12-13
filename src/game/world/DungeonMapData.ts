@@ -55,7 +55,7 @@ export interface PropPlacement {
 
 export interface InteractableDef {
   id: string;
-  type: 'chest' | 'brazier' | 'monolith' | 'pedestal' | 'beacon';
+  type: 'chest' | 'brazier' | 'monolith' | 'pedestal' | 'beacon' | 'door' | 'shrine' | 'npc';
   title: string;
   actionLabel: string;
   discoveredText: string;
@@ -66,6 +66,15 @@ export interface InteractableDef {
   interactRange: number;
   isRelic?: boolean;
 }
+
+export const DUNGEON_EXIT_PORTAL = {
+  x: 0,
+  z: -21.5,
+  width: 4.4,
+  triggerZ: -21.9,
+  returnSpawnX: 0,
+  returnSpawnZ: -19.4,
+};
 
 export const PLAYER_SPAWN = { x: 0, z: 16.0 };
 
@@ -148,8 +157,9 @@ export const DUNGEON_WALLS: WallSegment[] = [
   { x: 10.75, z: -4.5, w: 12.5, d: 1.0, h: 5.4 },
   { x: 10.75, z: 6.5, w: 12.5, d: 1.0, h: 2.1 },
 
-  // North Chamber (Sanctum of Awakening)
-  { x: 0, z: -21.5, w: 21.0, d: 1.0, h: 5.8 },
+  // North Chamber (Sanctum of Awakening) — north wall split for the 4.4m Ancient Exit Archway
+  { x: -6.35, z: -21.5, w: 8.3, d: 1.0, h: 5.8 },
+  { x: 6.35, z: -21.5, w: 8.3, d: 1.0, h: 5.8 },
   { x: -10.0, z: -16.0, w: 1.0, d: 12.0, h: 5.4 },
   { x: 10.0, z: -16.0, w: 1.0, d: 12.0, h: 5.4 },
   { x: -6.6, z: -10.5, w: 6.8, d: 1.0, h: 2.3 },
@@ -259,7 +269,7 @@ export const DUNGEON_INTERACTABLES: InteractableDef[] = [
     type: 'pedestal',
     title: 'Expedition Ledger',
     actionLabel: 'Read Ledger',
-    discoveredText: 'Chronicle I: Four ancient vaults sleep beneath the citadel. Explore both side chambers and awaken the northern Sanctum.',
+    discoveredText: 'Chronicle I: Four ancient vaults sleep beneath the citadel. Explore both side chambers, awaken the northern Sanctum, and unbar the northern Exit Gate to reach the Whispering Forest.',
     x: 0,
     z: 13.6,
     rotationY: 0,
@@ -350,6 +360,19 @@ export const DUNGEON_INTERACTABLES: InteractableDef[] = [
     radius: 1.05,
     interactRange: 2.9,
     isRelic: true,
+  },
+  {
+    id: 'dungeon_exit_door',
+    type: 'door',
+    title: 'Ancient Exit Gate',
+    actionLabel: 'Open Exit Gate',
+    discoveredText: 'The heavy iron-bound oak doors groan open, revealing sunlit air from the Whispering Forest beyond.',
+    x: 0,
+    z: -21.1,
+    rotationY: 0,
+    radius: 0.15,
+    interactRange: 3.1,
+    isRelic: false,
   },
 ];
 

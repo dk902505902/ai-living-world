@@ -1,10 +1,15 @@
-import { EngineHudSnapshot } from '../../core/GameStateTypes';
+import { EngineHudSnapshot, WorldRegionId } from '../../core/GameStateTypes';
 import { DUNGEON_INTERACTABLES, DUNGEON_ROOMS } from '../../world/DungeonMapData';
 
 export interface GroundedGameContext {
-  roomId: string;
-  roomName: string;
-  roomSubtitle: string;
+  regionId: WorldRegionId;
+  regionName: string;
+  isOutdoor: boolean;
+  locationId: string;
+  locationName: string;
+  locationSubtitle: string;
+  nearbyLandmarks: string[];
+  dungeonExitOpen: boolean;
   health: number;
   maxHealth: number;
   stamina: number;
@@ -13,6 +18,13 @@ export interface GroundedGameContext {
   relicsFound: number;
   totalRelics: number;
   discoveredRelicTitles: string[];
+  worldDay: number;
+  worldTime: string;
+  timePhase: string;
+  weatherLabel: string;
+  weatherDescription: string;
+  weatherIntensity: number;
+  villageSummaryText: string | null;
   nearbyObject: {
     title: string;
     actionLabel: string;
@@ -21,22 +33,53 @@ export interface GroundedGameContext {
 }
 
 const DUNGEON_LAYOUT_SUMMARY =
-  'Rooms: Entrance Vestibule (south), Grand Torch Corridor (center), Alchemist\'s Cellar (west), Runic Reliquary (east), Sanctum of Awakening (north).';
+  'Dungeon layout: Entrance Vestibule (south), Grand Torch Corridor (center), Alchemist\'s Cellar (west), Runic Reliquary (east), Sanctum of Awakening (north, with the Ancient Exit Door to the Whispering Forest).';
+
+const FOREST_LAYOUT_SUMMARY =
+  'Forest layout: Ancient Vault Entrance (south, returning to dungeon), Whispering Crossroads (center-south), Timber Stream Bridge (center), Elder Tree Hollow (west), Sunlit Wayshrine (east), Starlight Ruin Arch (north), and Oakridge Village Road Gate (far north, leading to Oakridge Village).';
+
+const VILLAGE_LAYOUT_SUMMARY =
+  'Oakridge Village layout: South Forest Gate (south, returning to Whispering Forest), Oakridge Town Square (center fountain), Mayor\'s Town Hall (north, Mayor Aldric), Commander Headquarters (east, Commander Lyra), Oakridge Marketplace (west), Ironhearth Blacksmith (southwest), East Gathering Hearth (southeast), North Watch Gate (far north).';
+
+function resolveDiscoveredRelicTitles(entries: string[]): string[] {
+  const seen = new Set<string>();
+  const titles: string[] = [];
+  for (const entry of entries) {
+    const matched = DUNGEON_INTERACTABLES.find((item) => item.id === entry);
+    const title = matched ? matched.title : entry;
+    if (title && !seen.has(title)) {
+      seen.add(title);
+      titles.push(title);
+    }
+  }
+  return titles;
+}
 
 /**
- * Extracts a compact, strictly grounded snapshot of the active dungeon state
- * for the AI companion. Excludes Three.js objects, coordinates noise, and secrets.
+ * Extracts a compact, strictly grounded snapshot of the active dungeon, forest, or village
+ * along with live Day/Night time, Weather, and Village population for AETHER and Leadership NPCs.
  */
 export function extractGroundedGameContext(hud: EngineHudSnapshot): GroundedGameContext {
-  const room = DUNGEON_ROOMS.find((r) => r.id === hud.roomId);
-  const discoveredRelicTitles = hud.discoveredRelics
-    .map((id) => DUNGEON_INTERACTABLES.find((item) => item.id === id)?.title)
-    .filter((title): title is string => Boolean(title));
+  const dungeonRoom =
+    hud.regionId === 'dungeon'
+      ? DUNGEON_ROOMS.find((r) => r.id === hud.roomId)
+      : undefined;
+
+  let villageSummaryText: string | null = null;
+  if (hud.villageSummary) {
+    const rc = hud.villageSummary.roleCounts;
+    villageSummaryText = `Oakridge Population: ${hud.villageSummary.activeVillagers} active villagers (${rc.farmer} farmers, ${rc.merchant} merchants, ${rc.blacksmith} blacksmith, ${rc.guard} guards, ${rc.builder} builder, ${rc.villager} ordinary villagers). Mayor Aldric at ${hud.villageSummary.mayorLocation}; Commander Lyra at ${hud.villageSummary.commanderLocation}. Current activity: ${hud.villageSummary.recentActivity}.`;
+  }
 
   return {
-    roomId: hud.roomId,
-    roomName: room?.name ?? hud.roomName,
-    roomSubtitle: room?.subtitle ?? hud.roomSubtitle,
+    regionId: hud.regionId,
+    regionName: hud.regionName,
+    isOutdoor: hud.isOutdoor,
+    locationId: hud.roomId,
+    locationName: dungeonRoom?.name ?? hud.roomName,
+    locationSubtitle: dungeonRoom?.subtitle ?? hud.roomSubtitle,
+    nearbyLandmarks: hud.nearbyLandmarks.slice(0, 4),
+    dungeonExitOpen: hud.dungeonExitOpen,
     health: Math.round(hud.health),
     maxHealth: Math.round(hud.maxHealth),
     stamina: Math.round(hud.stamina),
@@ -44,7 +87,14 @@ export function extractGroundedGameContext(hud: EngineHudSnapshot): GroundedGame
     playerState: hud.playerState,
     relicsFound: hud.relicsFound,
     totalRelics: hud.totalRelics,
-    discoveredRelicTitles,
+    discoveredRelicTitles: resolveDiscoveredRelicTitles(hud.discoveredRelics),
+    worldDay: hud.clock?.dayCount ?? 1,
+    worldTime: hud.clock?.formattedTime ?? '09:30',
+    timePhase: hud.clock?.phaseLabel ?? 'Morning',
+    weatherLabel: hud.weather?.label ?? 'Sunny',
+    weatherDescription: hud.weather?.description ?? 'Clear sky',
+    weatherIntensity: hud.weather?.intensity ?? 0,
+    villageSummaryText,
     nearbyObject: hud.activePrompt
       ? {
           title: hud.activePrompt.title,
@@ -56,28 +106,62 @@ export function extractGroundedGameContext(hud: EngineHudSnapshot): GroundedGame
 }
 
 /**
- * Formats the grounded game context into a minimal token-efficient block for the system prompt.
+ * Formats live world state into an authoritative context block attached to the newest user turn.
  */
 export function buildCompactGameContextText(hud: EngineHudSnapshot): string {
   const ctx = extractGroundedGameContext(hud);
   const relicsText =
-    ctx.discoveredRelicTitles.length > 0
-      ? ctx.discoveredRelicTitles.join(', ')
-      : 'None yet';
+    ctx.discoveredRelicTitles.length > 0 ? ctx.discoveredRelicTitles.join(', ') : 'None yet';
   const remainingRelics = Math.max(0, ctx.totalRelics - ctx.relicsFound);
 
   const nearbyLine = ctx.nearbyObject
-    ? `Nearby object: ${ctx.nearbyObject.title} (${
-        ctx.nearbyObject.activated ? 'already activated' : `action: ${ctx.nearbyObject.actionLabel}`
+    ? `Nearby interactive object/person: ${ctx.nearbyObject.title} (${
+        ctx.nearbyObject.activated
+          ? `action: ${ctx.nearbyObject.actionLabel}`
+          : `available action: ${ctx.nearbyObject.actionLabel}`
       })`
-    : 'Nearby object: None in immediate reach';
+    : 'Nearby interactive object/person: None in immediate reach';
 
-  return [
-    'CURRENT DUNGEON STATE:',
-    `Location: ${ctx.roomName} — ${ctx.roomSubtitle} (id: ${ctx.roomId})`,
-    `Player: Health ${ctx.health}/${ctx.maxHealth}, Stamina ${ctx.stamina}/${ctx.maxStamina}, Activity: ${ctx.playerState}`,
+  const landmarksLine =
+    ctx.nearbyLandmarks.length > 0
+      ? `Nearby landmarks: ${ctx.nearbyLandmarks.join(', ')}`
+      : 'Nearby landmarks: None listed';
+
+  const regionConnectionLine =
+    ctx.regionId === 'village'
+      ? 'Connected road: South Forest Gate leads back to Whispering Forest.'
+      : ctx.regionId === 'forest'
+        ? 'Connected gates: South leads back to the Ancient Dungeon; far north leads through the Village Road Gate into Oakridge Village.'
+        : `Dungeon exit door (north wall of Sanctum of Awakening): ${
+            ctx.dungeonExitOpen
+              ? 'Open (leads outside to Whispering Forest, and beyond it north to Oakridge Village)'
+              : 'Closed (can be opened from the Sanctum)'
+          }`;
+
+  const layoutSummary =
+    ctx.regionId === 'village'
+      ? VILLAGE_LAYOUT_SUMMARY
+      : ctx.regionId === 'forest'
+        ? FOREST_LAYOUT_SUMMARY
+        : DUNGEON_LAYOUT_SUMMARY;
+
+  const lines = [
+    'LIVE WORLD STATE (AUTHORITATIVE — TRUST THIS OVER EARLIER CHAT MESSAGES):',
+    `Current Region: ${ctx.regionName} (${ctx.isOutdoor ? 'Outdoors' : 'Underground Dungeon'})`,
+    `Current Room / Area: ${ctx.locationName} — ${ctx.locationSubtitle}`,
+    `World Clock: Day ${ctx.worldDay}, ${ctx.worldTime} (${ctx.timePhase})`,
+    `Current Weather: ${ctx.weatherLabel} (${ctx.weatherDescription}, intensity ${Math.round(ctx.weatherIntensity * 100)}%)`,
+    landmarksLine,
+    regionConnectionLine,
+    `Player Status: Health ${ctx.health}/${ctx.maxHealth}, Stamina ${ctx.stamina}/${ctx.maxStamina}, Activity: ${ctx.playerState}`,
     `Relics: ${ctx.relicsFound}/${ctx.totalRelics} found (${remainingRelics} remaining). Discovered: ${relicsText}`,
     nearbyLine,
-    DUNGEON_LAYOUT_SUMMARY,
-  ].join('\n');
+    layoutSummary,
+  ];
+
+  if (ctx.villageSummaryText) {
+    lines.push(ctx.villageSummaryText);
+  }
+
+  return lines.join('\n');
 }

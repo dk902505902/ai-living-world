@@ -1,5 +1,8 @@
 import * as THREE from 'three';
+import { WorldRegionId } from '../core/GameStateTypes';
 import { AnimatedPropRef, InteractableSceneObject } from '../world/DungeonBuilder';
+import { DUNGEON_INTERACTABLES } from '../world/DungeonMapData';
+import { FOREST_INTERACTABLES } from '../world/environment/TerrainManager';
 
 export interface ActiveInteractablePrompt {
   id: string;
@@ -18,22 +21,85 @@ export interface InteractionResult {
   targetZ: number;
 }
 
+interface RegionInteractionBucket {
+  interactables: InteractableSceneObject[];
+  props: AnimatedPropRef[];
+  runeCircles: THREE.Mesh[];
+}
+
+const ALL_WORLD_RELIC_DEFS = [...DUNGEON_INTERACTABLES, ...FOREST_INTERACTABLES].filter(
+  (item) => item.isRelic
+);
+
 /**
- * Manages proximity detection, floor highlight rings, object animations
- * (chest lids, floating crystals, stoked braziers, spinning rune circles),
- * and barrel/crate rattle reactions to sword slashes.
+ * Manages proximity detection, floor highlight rings, object animations,
+ * and barrel/crate rattle reactions across connected world regions while
+ * preserving discovered relics and activated objects across transitions and reloads.
  */
 export class InteractionSystem {
+  private buckets = new Map<WorldRegionId, RegionInteractionBucket>();
+  private activeRegion: WorldRegionId = 'dungeon';
   private nearest: InteractableSceneObject | null = null;
   private discoveredRelicIds = new Set<string>();
+  private activatedIds = new Set<string>();
   readonly totalRelics: number;
 
   constructor(
-    private interactables: InteractableSceneObject[],
-    private props: AnimatedPropRef[],
-    private runeCircles: THREE.Mesh[]
+    dungeonInteractables: InteractableSceneObject[],
+    dungeonProps: AnimatedPropRef[],
+    dungeonRuneCircles: THREE.Mesh[]
   ) {
-    this.totalRelics = interactables.filter((i) => i.def.isRelic).length;
+    this.totalRelics = ALL_WORLD_RELIC_DEFS.length;
+    this.registerRegion('dungeon', dungeonInteractables, dungeonProps, dungeonRuneCircles);
+  }
+
+  registerRegion(
+    regionId: WorldRegionId,
+    interactables: InteractableSceneObject[],
+    props: AnimatedPropRef[],
+    runeCircles: THREE.Mesh[]
+  ): void {
+    // Re-hydrate any previously saved activated flags onto newly constructed scene objects
+    for (const item of interactables) {
+      if (this.activatedIds.has(item.def.id) || this.discoveredRelicIds.has(item.def.id)) {
+        item.activated = true;
+      }
+    }
+    this.buckets.set(regionId, { interactables, props, runeCircles });
+  }
+
+  setActiveRegion(regionId: WorldRegionId): void {
+    this.activeRegion = regionId;
+    this.nearest = null;
+  }
+
+  restoreSavedState(discoveredRelicIds: string[], activatedIds: string[]): void {
+    this.discoveredRelicIds.clear();
+    this.activatedIds.clear();
+
+    for (const id of discoveredRelicIds) {
+      if (ALL_WORLD_RELIC_DEFS.some((r) => r.id === id)) {
+        this.discoveredRelicIds.add(id);
+      }
+    }
+    for (const id of activatedIds) {
+      this.activatedIds.add(id);
+    }
+
+    for (const bucket of this.buckets.values()) {
+      for (const item of bucket.interactables) {
+        item.activated =
+          this.activatedIds.has(item.def.id) || this.discoveredRelicIds.has(item.def.id);
+      }
+    }
+  }
+
+  getDiscoveredRelicIds(): string[] {
+    return Array.from(this.discoveredRelicIds);
+  }
+
+  getActivatedIds(): string[] {
+    return Array.from(this.activatedIds);
   }
 
   getDiscoveredRelicCount(): number {
@@ -41,9 +107,9 @@ export class InteractionSystem {
   }
 
   getDiscoveredRelicTitles(): string[] {
-    return this.interactables
-      .filter((item) => item.def.isRelic && this.discoveredRelicIds.has(item.def.id))
-      .map((item) => item.def.title);
+    return ALL_WORLD_RELIC_DEFS.filter((def) => this.discoveredRelicIds.has(def.id)).map(
+      (def) => def.title
+    );
   }
 
   getActivePrompt(): ActiveInteractablePrompt | null {
@@ -54,7 +120,12 @@ export class InteractionSystem {
       if (def.type === 'chest') label = 'Inspect Chest';
       else if (def.type === 'brazier') label = 'Stoke Flame';
       else if (def.type === 'beacon') label = 'Resonate';
-      else label = 'Examine';
+      else if (def.type === 'shrine') label = 'Inspect Shrine';
+      else if (def.type === 'door') {
+        label = def.id === 'dungeon_exit_door' ? 'Exit to Forest' : def.actionLabel;
+      } else if (def.type === 'npc') {
+        label = def.actionLabel;
+      } else label = 'Examine';
     }
     return {
       id: def.id,
@@ -71,6 +142,7 @@ export class InteractionSystem {
     if (!this.nearest) return null;
     const item = this.nearest;
     item.activated = true;
+    this.activatedIds.add(item.def.id);
 
     let newlyDiscoveredRelic = false;
     if (item.def.isRelic && !this.discoveredRelicIds.has(item.def.id)) {
@@ -93,12 +165,15 @@ export class InteractionSystem {
    * Rattles nearby barrels & crates when the player swings their blade.
    */
   triggerSlashImpact(playerX: number, playerZ: number, yaw: number): boolean {
+    const bucket = this.buckets.get(this.activeRegion);
+    if (!bucket) return false;
+
     const hitX = playerX + Math.sin(yaw) * 1.15;
     const hitZ = playerZ + Math.cos(yaw) * 1.15;
     let hitAny = false;
 
-    for (let i = 0; i < this.props.length; i++) {
-      const p = this.props[i];
+    for (let i = 0; i < bucket.props.length; i++) {
+      const p = bucket.props[i];
       const dx = p.baseX - hitX;
       const dz = p.baseZ - hitZ;
       if (dx * dx + dz * dz < 2.25) {
@@ -110,14 +185,20 @@ export class InteractionSystem {
   }
 
   update(dt: number, elapsed: number, playerX: number, playerZ: number): void {
+    const bucket = this.buckets.get(this.activeRegion);
+    if (!bucket) {
+      this.nearest = null;
+      return;
+    }
+
     // Rotate arcane floor rune circles gently
-    for (let i = 0; i < this.runeCircles.length; i++) {
-      this.runeCircles[i].rotation.z = elapsed * (i === 0 ? 0.16 : -0.22);
+    for (let i = 0; i < bucket.runeCircles.length; i++) {
+      bucket.runeCircles[i].rotation.z = elapsed * (i === 0 ? 0.16 : -0.22);
     }
 
     // Update rattled barrels/crates
-    for (let i = 0; i < this.props.length; i++) {
-      const p = this.props[i];
+    for (let i = 0; i < bucket.props.length; i++) {
+      const p = bucket.props[i];
       if (p.shakeTimer > 0) {
         p.shakeTimer = Math.max(0, p.shakeTimer - dt);
         const amp = (p.shakeTimer / 0.38) * 0.11;
@@ -135,8 +216,8 @@ export class InteractionSystem {
     let closest: InteractableSceneObject | null = null;
     let closestDistSq = Infinity;
 
-    for (let i = 0; i < this.interactables.length; i++) {
-      const item = this.interactables[i];
+    for (let i = 0; i < bucket.interactables.length; i++) {
+      const item = bucket.interactables[i];
       const dx = item.def.x - playerX;
       const dz = item.def.z - playerZ;
       const distSq = dx * dx + dz * dz;
@@ -147,13 +228,11 @@ export class InteractionSystem {
         closest = item;
       }
 
-      // Animate chest lid opening
       if (item.lidPivot) {
         const targetRot = item.activated ? -1.45 : 0;
         item.lidPivot.rotation.x = THREE.MathUtils.damp(item.lidPivot.rotation.x, targetRot, 7, dt);
       }
 
-      // Animate brazier flames
       if (item.flameGroup) {
         const targetScale = item.activated ? 1.15 : 0.55;
         const flick = 1 + Math.sin(elapsed * 10 + i * 2) * 0.1;
@@ -161,11 +240,17 @@ export class InteractionSystem {
         item.flameGroup.scale.set(s, s * flick, s);
       }
 
-      // Animate floating crystals & astrolabe rings
       if (item.crystalMesh) {
         const speed = item.activated ? 2.4 : 0.9;
         item.crystalMesh.rotation.y += dt * speed;
-        const baseY = item.def.type === 'beacon' ? 1.95 : 2.95;
+        const baseY =
+          item.def.type === 'beacon'
+            ? item.def.id === 'forest_starlight_sundial'
+              ? 1.75
+              : 1.95
+            : item.def.type === 'shrine'
+              ? 2.45
+              : 2.95;
         item.crystalMesh.position.y = baseY + Math.sin(elapsed * 2.1 + i) * 0.12;
       }
       if (item.ringMesh) {
@@ -186,9 +271,9 @@ export class InteractionSystem {
 
     this.nearest = closest;
 
-    // Smoothly fade proximity ring opacity
-    for (let i = 0; i < this.interactables.length; i++) {
-      const item = this.interactables[i];
+    for (let i = 0; i < bucket.interactables.length; i++) {
+      const item = bucket.interactables[i];
+      if (!item.highlightRing) continue;
       const isActive = item === closest;
       const mat = item.highlightRing.material as THREE.MeshBasicMaterial;
       const targetOpacity = isActive ? 0.62 + Math.sin(elapsed * 4.5) * 0.14 : 0;

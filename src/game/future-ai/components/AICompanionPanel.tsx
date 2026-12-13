@@ -241,7 +241,7 @@ export const AICompanionPanel: React.FC<AICompanionPanelProps> = ({
       {!isKeyboardOpen && (
         <div className="shrink-0 flex items-center justify-between gap-2 px-3.5 py-1.5 bg-[#0e1326] border-b border-white/5 text-[11px] text-slate-400">
           <span className="truncate">
-            Room: <strong className="font-medium text-slate-200">{hud.roomName}</strong>
+            {hud.regionName}: <strong className="font-medium text-slate-200">{hud.roomName}</strong>
           </span>
           <span className="font-mono-num shrink-0 text-amber-200/90">
             Relics {hud.relicsFound}/{hud.totalRelics}

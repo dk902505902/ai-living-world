@@ -478,6 +478,177 @@ export class AIProviderManager {
     }
   }
 
+  resolveProviderForCharacter(providerId: string | null): AIProviderConfig | null {
+    if (providerId) {
+      const explicit = this.snapshot.providers.find((p) => p.id === providerId);
+      if (explicit) return explicit;
+    }
+    return this.getActiveProvider();
+  }
+
+  isCharacterReady(config: {
+    enabled: boolean;
+    providerId: string | null;
+    preferredKeyId: string | null;
+    modelId: string;
+  }): {
+    ready: boolean;
+    reason?: string;
+    provider?: AIProviderConfig;
+    effectiveModelId?: string;
+  } {
+    if (!config.enabled) {
+      return { ready: false, reason: 'This AI citizen is disabled in AI Citizens Settings.' };
+    }
+    const provider = this.resolveProviderForCharacter(config.providerId);
+    if (!provider) {
+      return { ready: false, reason: 'Select an AI Provider in Settings -> AI Citizens.' };
+    }
+    if (!provider.enabled) {
+      return { ready: false, reason: `${provider.displayName} is currently disabled.` };
+    }
+    if (!provider.baseUrl.trim()) {
+      return {
+        ready: false,
+        reason: `Configure the HTTPS API Base URL for ${provider.displayName} in AI Settings.`,
+      };
+    }
+    const effectiveModelId = (config.modelId.trim() || provider.modelId).trim();
+    if (!effectiveModelId) {
+      return {
+        ready: false,
+        reason: `Enter a Model ID for this character (or ${provider.displayName}) in Settings.`,
+      };
+    }
+    const eligibleSafeKeys = this.snapshot.safeKeys.filter(
+      (k) =>
+        k.providerId === provider.id &&
+        k.enabled &&
+        k.status !== 'invalid' &&
+        k.status !== 'insufficient_balance'
+    );
+    if (eligibleSafeKeys.length === 0) {
+      return {
+        ready: false,
+        reason: `Add an active API key for ${provider.displayName} in AI Settings.`,
+      };
+    }
+    return { ready: true, provider, effectiveModelId };
+  }
+
+  async testCharacterConnection(
+    config: {
+      providerId: string | null;
+      preferredKeyId: string | null;
+      modelId: string;
+    },
+    signal?: AbortSignal
+  ): Promise<{ ok: boolean; message: string }> {
+    await this.initialize();
+    const provider = this.resolveProviderForCharacter(config.providerId);
+    if (!provider) {
+      return { ok: false, message: 'Select a valid AI Provider first.' };
+    }
+    const adapter = providerRegistry.getAdapter(provider.adapterType);
+    try {
+      adapter.validateBaseUrl(provider.baseUrl);
+    } catch (err) {
+      return { ok: false, message: err instanceof Error ? err.message : 'Invalid Base URL.' };
+    }
+    const effectiveModelId = (config.modelId.trim() || provider.modelId).trim();
+    if (!effectiveModelId) {
+      return { ok: false, message: 'Enter a Model ID before testing.' };
+    }
+
+    let eligibleKeys = await this.keyManager.getEligibleKeys(provider.id);
+    if (config.preferredKeyId) {
+      const preferred = eligibleKeys.find((k) => k.id === config.preferredKeyId);
+      if (preferred) eligibleKeys = [preferred];
+    }
+    if (eligibleKeys.length === 0) {
+      return { ok: false, message: `Add an enabled API key for ${provider.displayName} first.` };
+    }
+
+    try {
+      const result = await adapter.testConnection({
+        provider,
+        apiKey: eligibleKeys[0].apiKey,
+        modelId: effectiveModelId,
+        signal,
+      });
+      await this.keyManager.markKeyHealthy(eligibleKeys[0].id);
+      const safeKeys = await this.keyRepo.listAllSafeKeys();
+      this.emit({ ...this.snapshot, safeKeys });
+      return {
+        ok: true,
+        message: `Connected via ${provider.displayName} (${result.modelUsed || effectiveModelId}).`,
+      };
+    } catch (err) {
+      const reqErr =
+        err instanceof ProviderRequestError
+          ? err
+          : new ProviderRequestError(
+              err instanceof Error ? err.message : 'Connection test failed.',
+              'unknown'
+            );
+      if (reqErr.category === 'invalid_key' || reqErr.category === 'insufficient_balance') {
+        await this.keyManager.markKeyFailure(
+          eligibleKeys[0].id,
+          reqErr.category === 'invalid_key' ? 'invalid' : 'insufficient_balance',
+          reqErr.message
+        );
+      }
+      const safeKeys = await this.keyRepo.listAllSafeKeys();
+      this.emit({ ...this.snapshot, safeKeys });
+      return { ok: false, message: reqErr.message };
+    }
+  }
+
+  async sendCharacterChatRequest(params: {
+    characterConfig: {
+      enabled: boolean;
+      providerId: string | null;
+      preferredKeyId: string | null;
+      modelId: string;
+      fallbackModels: string[];
+      fallbackEnabled: boolean;
+      maxTokens: number;
+      temperature: number;
+    };
+    messages: AIChatMessageInput[];
+    signal?: AbortSignal;
+    onStatusUpdate?: (status: string) => void;
+  }): Promise<AICompletionResult> {
+    await this.initialize();
+    const readiness = this.isCharacterReady(params.characterConfig);
+    if (!readiness.ready || !readiness.provider) {
+      throw new ProviderRequestError(
+        readiness.reason || 'Character AI configuration is incomplete.',
+        'configuration'
+      );
+    }
+
+    const provider = readiness.provider;
+    const adapter = providerRegistry.getAdapter(provider.adapterType);
+    const result = await this.fallbackManager.executeChat({
+      provider,
+      adapter,
+      messages: params.messages,
+      maxTokens: params.characterConfig.maxTokens || 180,
+      temperature: params.characterConfig.temperature,
+      signal: params.signal,
+      onStatusUpdate: params.onStatusUpdate,
+      preferredKeyId: params.characterConfig.preferredKeyId,
+      modelIdOverride: params.characterConfig.modelId,
+      fallbackModelsOverride: params.characterConfig.fallbackModels,
+      fallbackEnabled: params.characterConfig.fallbackEnabled,
+    });
+
+    const safeKeys = await this.keyRepo.listAllSafeKeys();
+    this.emit({ ...this.snapshot, safeKeys });
+    return result;
+  }
+
   async deleteAllLocalAIData(): Promise<void> {
     await clearAllAIData();
     this.emit({

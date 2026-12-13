@@ -8,6 +8,13 @@ export interface CameraConfig {
   angleDeg: number;
 }
 
+export interface CameraBounds {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export const CAMERA_PRESETS: Array<{ label: string; distance: number; angleDeg: number }> = [
   { label: 'Standard', distance: 12.6, angleDeg: 48 },
   { label: 'Close', distance: 9.8, angleDeg: 42 },
@@ -16,7 +23,7 @@ export const CAMERA_PRESETS: Array<{ label: string; distance: number; angleDeg: 
 
 /**
  * Brawl Stars-inspired elevated angled third-person camera with smooth exponential damping,
- * subtle directional look-ahead, zero shake, and dungeon boundary respect.
+ * subtle directional look-ahead, zero shake, dynamic region boundaries, and outdoor terrain clearance.
  */
 export class CameraController {
   readonly camera: THREE.PerspectiveCamera;
@@ -26,6 +33,9 @@ export class CameraController {
   private currentDistance: number;
   private currentAngleDeg: number;
 
+  private bounds: CameraBounds = WORLD_CAMERA_BOUNDS;
+  private groundHeightFn: (x: number, z: number) => number = () => 0;
+
   private readonly currentTarget = new THREE.Vector3();
   private readonly desiredTarget = new THREE.Vector3();
   private readonly desiredCamPos = new THREE.Vector3();
@@ -34,7 +44,8 @@ export class CameraController {
   private initialized = false;
 
   constructor(aspect: number, initialConfig: CameraConfig) {
-    this.camera = new THREE.PerspectiveCamera(46, aspect, 0.25, 110);
+    // Extended far plane (220m) so distant outdoor mountains remain crisp
+    this.camera = new THREE.PerspectiveCamera(46, aspect, 0.25, 220);
     this.targetDistance = initialConfig.distance;
     this.targetAngleDeg = initialConfig.angleDeg;
     this.currentDistance = initialConfig.distance;
@@ -46,11 +57,21 @@ export class CameraController {
     this.targetAngleDeg = THREE.MathUtils.clamp(config.angleDeg, 36, 65);
   }
 
+  setRegionLimits(bounds: CameraBounds, groundHeightFn: (x: number, z: number) => number): void {
+    this.bounds = bounds;
+    this.groundHeightFn = groundHeightFn;
+  }
+
+  snapTo(playerX: number, playerY: number, playerZ: number): void {
+    this.lookAhead.set(0, 0, 0);
+    this.initialized = false;
+    this.update(0.016, playerX, playerY, playerZ, 0, 0);
+  }
+
   resize(width: number, height: number): void {
     if (height <= 0) return;
     const aspect = width / height;
     this.camera.aspect = aspect;
-    // Slight responsive FOV widening on narrow portrait phones so corridors remain readable
     this.camera.fov = aspect < 0.75 ? 54 : aspect < 1.1 ? 50 : 46;
     this.camera.updateProjectionMatrix();
   }
@@ -58,42 +79,43 @@ export class CameraController {
   update(
     dt: number,
     playerX: number,
+    playerY: number,
     playerZ: number,
     velX: number,
     velZ: number
   ): void {
-    // Smoothly interpolate distance & elevation angle
     this.currentDistance = THREE.MathUtils.damp(this.currentDistance, this.targetDistance, 7, dt);
     this.currentAngleDeg = THREE.MathUtils.damp(this.currentAngleDeg, this.targetAngleDeg, 7, dt);
 
-    // Subtle look-ahead in movement direction so ahead-of-player space is visible
     const targetAheadX = THREE.MathUtils.clamp(velX * 0.22, -1.35, 1.35);
     const targetAheadZ = THREE.MathUtils.clamp(velZ * 0.22, -1.35, 1.35);
     this.lookAhead.x = THREE.MathUtils.damp(this.lookAhead.x, targetAheadX, 4.5, dt);
     this.lookAhead.z = THREE.MathUtils.damp(this.lookAhead.z, targetAheadZ, 4.5, dt);
 
-    // Clamp look target cleanly inside dungeon world boundaries
     const clampedX = THREE.MathUtils.clamp(
       playerX + this.lookAhead.x,
-      WORLD_CAMERA_BOUNDS.minX,
-      WORLD_CAMERA_BOUNDS.maxX
+      this.bounds.minX,
+      this.bounds.maxX
     );
     const clampedZ = THREE.MathUtils.clamp(
       playerZ + this.lookAhead.z,
-      WORLD_CAMERA_BOUNDS.minZ,
-      WORLD_CAMERA_BOUNDS.maxZ
+      this.bounds.minZ,
+      this.bounds.maxZ
     );
-    this.desiredTarget.set(clampedX, 1.05, clampedZ);
+    this.desiredTarget.set(clampedX, playerY + 1.05, clampedZ);
 
     const rad = THREE.MathUtils.degToRad(this.currentAngleDeg);
     const offsetY = Math.sin(rad) * this.currentDistance;
     const offsetZ = Math.cos(rad) * this.currentDistance;
 
-    this.desiredCamPos.set(
-      this.desiredTarget.x,
-      this.desiredTarget.y + offsetY,
-      this.desiredTarget.z + offsetZ
-    );
+    const camX = this.desiredTarget.x;
+    const camZ = this.desiredTarget.z + offsetZ;
+    // Prevent camera from clipping below outdoor hillside terrain behind the player
+    const terrainUnderCam = this.groundHeightFn(camX, camZ);
+    const minClearY = terrainUnderCam + 2.4;
+    const camY = Math.max(this.desiredTarget.y + offsetY, minClearY);
+
+    this.desiredCamPos.set(camX, camY, camZ);
 
     if (!this.initialized) {
       this.currentTarget.copy(this.desiredTarget);
@@ -103,7 +125,6 @@ export class CameraController {
       return;
     }
 
-    // Silky frame-rate-independent damping with zero jitter
     this.currentTarget.x = THREE.MathUtils.damp(this.currentTarget.x, this.desiredTarget.x, 8.5, dt);
     this.currentTarget.y = THREE.MathUtils.damp(this.currentTarget.y, this.desiredTarget.y, 8.5, dt);
     this.currentTarget.z = THREE.MathUtils.damp(this.currentTarget.z, this.desiredTarget.z, 8.5, dt);

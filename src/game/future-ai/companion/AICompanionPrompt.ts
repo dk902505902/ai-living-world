@@ -5,11 +5,13 @@ import { AIChatMessageInput, AIPreferencesRecord } from '../types/AIProviderType
 
 const DEFAULT_COMPANION_NAME = 'AETHER';
 const DEFAULT_PERSONALITY =
-  'You are AETHER, a calm, observant, friendly fantasy guide accompanying an adventurer inside an ancient dungeon.';
+  'You are AETHER, a calm, observant, friendly fantasy guide accompanying an adventurer.';
 
 /**
  * Builds the system prompt and bounded recent message window sent to the configured AI provider.
- * Enforces concise responses (1-3 short sentences) and strict grounding in the real game state.
+ * Attaches the live world state directly to the newest request so AETHER always trusts the
+ * player's current room/region over stale locations mentioned in older chat messages, and
+ * enforces 1-3 plain sentences with zero roleplay actions.
  */
 export function buildCompanionChatMessages(params: {
   preferences: AIPreferencesRecord;
@@ -21,18 +23,16 @@ export function buildCompanionChatMessages(params: {
   const personality =
     params.preferences.companionPersonality?.trim() || DEFAULT_PERSONALITY;
   const maxContext = Math.max(2, Math.min(20, params.preferences.maxContextMessages || 10));
-  const gameContextBlock = buildCompactGameContextText(params.hud);
+  const liveContextBlock = buildCompactGameContextText(params.hud);
 
   const systemPrompt = [
     `Identity: ${name}. ${personality}`,
-    'Rules:',
-    '- Reply concisely in 1 to 3 short sentences to keep dialogue crisp during gameplay.',
-    '- Base all observations strictly on the CURRENT DUNGEON STATE and conversation history.',
-    '- Never invent unseen rooms, monsters, characters, items, or lore not provided in state.',
-    '- If asked about something unknown or undiscovered, acknowledge what is currently known and suggest where to explore next.',
-    '- Write natural in-world dialogue with plain text only (no markdown headings or code blocks).',
-    '',
-    gameContextBlock,
+    'Strict Rules:',
+    '- Reply in 1 to 3 plain sentences only.',
+    '- Do NOT use roleplay actions, stage directions, asterisks, or narration (no *nods*, *looks around*, etc.).',
+    '- ALWAYS trust the LIVE WORLD STATE attached to the newest player message over any room, location, or progress mentioned in earlier chat history, because the player moves as they explore.',
+    '- Base every fact strictly on LIVE WORLD STATE. Never invent rooms, weather, time of day, enemies, items, or lore not present in LIVE WORLD STATE.',
+    '- Plain text only (no markdown headings, bullet lists, or code blocks).',
   ].join('\n');
 
   const recentHistory = params.history
@@ -43,9 +43,15 @@ export function buildCompanionChatMessages(params: {
       content: m.content,
     }));
 
+  const groundedNewestUserMessage = [
+    `[${liveContextBlock}]`,
+    '',
+    `Player says: ${params.userText.trim()}`,
+  ].join('\n');
+
   return [
     { role: 'system', content: systemPrompt },
     ...recentHistory,
-    { role: 'user', content: params.userText.trim() },
+    { role: 'user', content: groundedNewestUserMessage },
   ];
 }

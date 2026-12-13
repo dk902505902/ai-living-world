@@ -1,10 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { loadWorldProgress, saveWorldProgress } from '../../services/worldSaveStorage';
 import { MaterialLibrary } from '../assets/MaterialLibrary';
 import { CAMERA_PRESETS, CameraController } from '../camera/CameraController';
 import { InputManager } from '../controls/InputManager';
-import { AtmosphereParticles } from '../environment/AtmosphereParticles';
-import { TorchLightingSystem } from '../environment/TorchLightingSystem';
 import { InteractionSystem } from '../interaction/InteractionSystem';
 import { CollisionSystem } from '../physics/CollisionSystem';
 import { PlayerController } from '../player/PlayerController';
@@ -14,16 +13,26 @@ import {
   GRAPHICS_PRESETS,
   GraphicsQuality,
 } from '../rendering/GraphicsConfig';
-import { DungeonBuilder } from '../world/DungeonBuilder';
-import { getRoomAtPosition } from '../world/DungeonMapData';
+import { EnvironmentManager } from '../world/environment/EnvironmentManager';
+import {
+  FOREST_PLAYER_SPAWN,
+  FOREST_VILLAGE_GATE,
+} from '../world/environment/TerrainManager';
+import { VILLAGE_PLAYER_SPAWN } from '../world/regions/VillageMapData';
+import { DayNightManager } from '../world/time/DayNightManager';
+import { WorldTransitionManager } from '../world/transitions/WorldTransitionManager';
+import { WeatherManager } from '../world/weather/WeatherManager';
+import { WeatherType } from '../world/weather/WeatherTypes';
 import { AudioSynth } from './AudioSynth';
-import { EngineCallbacks, GameSettings } from './GameStateTypes';
+import { EngineCallbacks, EngineHudSnapshot, GameSettings, WorldRegionId } from './GameStateTypes';
 import { PerformanceMonitor } from './PerformanceMonitor';
 import { ResourceTracker } from './ResourceTracker';
 
 /**
- * Self-contained Three.js 3D Dungeon Game Engine.
- * Runs completely independent of React UI rendering and communicates via throttled snapshots.
+ * Self-contained Three.js 3D Fantasy World Game Engine.
+ * Runs independently of React UI, manages connected regions
+ * (Ancient Dungeon <-> Whispering Forest <-> Oakridge Village),
+ * dynamic Day/Night cycle, Weather simulation, and living NPCs.
  */
 export class DungeonGameEngine {
   private container: HTMLElement;
@@ -35,8 +44,11 @@ export class DungeonGameEngine {
   private cameraController!: CameraController;
   private tracker = new ResourceTracker();
   private materials!: MaterialLibrary;
-  private torchSystem!: TorchLightingSystem;
-  private particles!: AtmosphereParticles;
+  private collision!: CollisionSystem;
+  private envManager!: EnvironmentManager;
+  private dayNightManager!: DayNightManager;
+  private weatherManager!: WeatherManager;
+  private transitionManager = new WorldTransitionManager();
   private playerController!: PlayerController;
   private interactionSystem!: InteractionSystem;
   private inputManager!: InputManager;
@@ -50,7 +62,8 @@ export class DungeonGameEngine {
   private clock = new THREE.Clock();
   private elapsed = 0;
   private hudEmitAccum = 0;
-  private lastRoomId = '';
+  private saveAccum = 0;
+  private lastLocationKey = '';
   private notifCounter = 0;
   private cameraPresetIndex = 0;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
@@ -68,10 +81,6 @@ export class DungeonGameEngine {
     this.callbacks = callbacks;
   }
 
-  /**
-   * Initializes WebGL renderer, procedural PBR textures, 3D dungeon architecture,
-   * player adventurer, lighting rig, and starts the paced game loop.
-   */
   async init(): Promise<void> {
     try {
       this.callbacks.onLoadingProgress(10, 'Initializing WebGL renderer...');
@@ -108,12 +117,10 @@ export class DungeonGameEngine {
       this.container.innerHTML = '';
       this.container.appendChild(renderer.domElement);
 
-      // Scene & atmospheric indigo-obsidian fog
       this.scene = new THREE.Scene();
       this.scene.background = new THREE.Color(0x0b0d17);
       this.scene.fog = new THREE.FogExp2(0x0b0d17, preset.fogDensity);
 
-      // Studio PBR environment reflections via RoomEnvironment (zero external assets)
       const pmremGenerator = new THREE.PMREMGenerator(renderer);
       const roomEnv = new RoomEnvironment();
       this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
@@ -122,59 +129,56 @@ export class DungeonGameEngine {
       roomEnv.dispose();
       pmremGenerator.dispose();
 
-      this.callbacks.onLoadingProgress(34, 'Forging ancient stone & wood textures...');
+      this.callbacks.onLoadingProgress(30, 'Forging ancient stone & wood textures...');
       await this.yieldFrame();
       if (this.disposed) return;
 
       const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
       this.materials = new MaterialLibrary(this.tracker, preset.textureSize, maxAniso);
 
-      this.callbacks.onLoadingProgress(58, 'Carving stone arches, pillars & rooms...');
+      this.callbacks.onLoadingProgress(52, 'Carving dungeon arches, sanctum & exit gate...');
       await this.yieldFrame();
       if (this.disposed) return;
 
-      const builder = new DungeonBuilder(this.materials, this.tracker);
-      const built = builder.build();
-      this.scene.add(built.root);
-
-      const collision = new CollisionSystem();
-      const playerModel = new PlayerModel(this.materials, this.tracker);
-      this.scene.add(playerModel.root);
-      this.playerController = new PlayerController(playerModel, collision);
-
-      this.interactionSystem = new InteractionSystem(
-        built.interactables,
-        built.props,
-        built.runeCircles
-      );
-
-      this.callbacks.onLoadingProgress(80, 'Igniting dungeon sconces & atmosphere...');
-      await this.yieldFrame();
-      if (this.disposed) return;
-
-      this.torchSystem = new TorchLightingSystem(
+      this.collision = new CollisionSystem();
+      this.envManager = new EnvironmentManager(
         this.scene,
         this.materials,
         this.tracker,
-        this.isSoftwareGl
-      );
-      this.torchSystem.configureQuality(
-        preset.maxActiveTorchLights,
-        preset.shadowsEnabled,
-        preset.shadowMapSize,
+        this.collision,
+        this.settings.graphicsQuality,
         this.isSoftwareGl
       );
 
-      this.particles = new AtmosphereParticles(this.materials, this.tracker);
-      this.particles.setParticleCount(preset.particleCount);
-      this.scene.add(this.particles.points);
+      // Dynamic Day/Night celestial sky & Weather simulation layers
+      this.dayNightManager = new DayNightManager(this.tracker, 9.5 * 60);
+      this.weatherManager = new WeatherManager(
+        this.tracker,
+        this.settings.graphicsQuality,
+        'sunny'
+      );
+      this.scene.add(this.dayNightManager.skyGroup);
+      this.scene.add(this.weatherManager.root);
+
+      const playerModel = new PlayerModel(this.materials, this.tracker);
+      this.scene.add(playerModel.root);
+      this.playerController = new PlayerController(playerModel, this.collision);
+
+      this.interactionSystem = new InteractionSystem(
+        this.envManager.dungeonRegion.interactables,
+        this.envManager.dungeonRegion.props,
+        this.envManager.dungeonRegion.runeCircles
+      );
 
       this.cameraController = new CameraController(width / Math.max(1, height), {
         distance: this.settings.cameraDistance,
         angleDeg: this.settings.cameraAngleDeg,
       });
       this.cameraController.resize(width, height);
-      this.cameraController.update(0.016, this.playerController.position.x, this.playerController.position.z, 0, 0);
+
+      this.callbacks.onLoadingProgress(76, 'Restoring expedition state...');
+      await this.restoreSavedWorldState();
+      if (this.disposed) return;
 
       this.inputManager = new InputManager({
         onAction: () => this.triggerAction(),
@@ -184,9 +188,11 @@ export class DungeonGameEngine {
       });
 
       this.audioSynth.setConfig(this.settings.soundEnabled, this.settings.soundVolume);
+      this.audioSynth.setEnvironment(this.envManager.getActiveRegionId());
 
       window.addEventListener('resize', this.handleResize);
       window.addEventListener('orientationchange', this.handleResize);
+      window.addEventListener('pagehide', this.handlePageHide);
       document.addEventListener('visibilitychange', this.handleVisibilityChange);
 
       if (typeof ResizeObserver !== 'undefined') {
@@ -194,14 +200,14 @@ export class DungeonGameEngine {
         this.resizeObserver.observe(this.container);
       }
 
-      this.callbacks.onLoadingProgress(96, 'Warming dungeon shaders...');
+      this.callbacks.onLoadingProgress(94, 'Warming world shaders...');
       if (!this.isSoftwareGl) {
         renderer.compile(this.scene, this.cameraController.camera);
       }
       await this.yieldFrame();
       if (this.disposed) return;
 
-      this.callbacks.onLoadingProgress(100, 'Entering the dungeon...');
+      this.callbacks.onLoadingProgress(100, 'Entering AI Living World...');
       this.emitHudSnapshot();
       this.callbacks.onReady();
 
@@ -216,6 +222,93 @@ export class DungeonGameEngine {
     }
   }
 
+  private async restoreSavedWorldState(): Promise<void> {
+    const saved = loadWorldProgress();
+    if (!saved) {
+      const region = this.envManager.getActiveRegion();
+      this.cameraController.setRegionLimits(region.cameraBounds, (x, z) =>
+        region.getGroundHeight(x, z)
+      );
+      this.cameraController.snapTo(
+        this.playerController.position.x,
+        this.playerController.position.y,
+        this.playerController.position.z
+      );
+      return;
+    }
+
+    this.interactionSystem.restoreSavedState(
+      saved.discoveredRelicIds,
+      saved.activatedInteractableIds
+    );
+    this.playerController.setHealth(saved.health);
+    this.dayNightManager.restoreTime(saved.worldTimeMinutes, saved.worldDayCount);
+    this.weatherManager.setWeather(saved.weatherType, true);
+    this.weatherManager.setAutoCycleEnabled(saved.weatherAutoCycle);
+
+    if (saved.dungeonExitOpen || saved.regionId !== 'dungeon') {
+      this.envManager.setDungeonExitOpen(true, true);
+    }
+
+    if (saved.regionId === 'forest') {
+      this.callbacks.onLoadingProgress(85, 'Preparing Whispering Forest...');
+      const forest = await this.envManager.ensureForestLoaded();
+      this.interactionSystem.registerRegion(
+        'forest',
+        forest.interactables,
+        forest.props,
+        forest.runeCircles
+      );
+      await this.envManager.activateRegion('forest');
+      this.interactionSystem.setActiveRegion('forest');
+    } else if (saved.regionId === 'village') {
+      this.callbacks.onLoadingProgress(85, 'Preparing Oakridge Village...');
+      const village = await this.envManager.ensureVillageLoaded();
+      this.interactionSystem.registerRegion(
+        'village',
+        village.interactables,
+        village.props,
+        village.runeCircles
+      );
+      await this.envManager.activateRegion('village');
+      this.interactionSystem.setActiveRegion('village');
+    }
+
+    const activeRegion = this.envManager.getActiveRegion();
+    this.playerController.setGroundHeightProvider((x, z) => activeRegion.getGroundHeight(x, z));
+    this.playerController.teleport(saved.playerX, saved.playerZ, saved.playerYaw);
+    this.cameraController.setRegionLimits(activeRegion.cameraBounds, (x, z) =>
+      activeRegion.getGroundHeight(x, z)
+    );
+    this.cameraController.snapTo(
+      this.playerController.position.x,
+      this.playerController.position.y,
+      this.playerController.position.z
+    );
+  }
+
+  private persistWorldProgress(): void {
+    if (!this.playerController || !this.interactionSystem || !this.envManager) return;
+    const snap = this.playerController.getSnapshot();
+    const clockSnap = this.dayNightManager.getClockSnapshot();
+    const weatherSnap = this.weatherManager.getSnapshot();
+
+    saveWorldProgress({
+      regionId: this.envManager.getActiveRegionId(),
+      playerX: snap.x,
+      playerZ: snap.z,
+      playerYaw: snap.yaw,
+      health: snap.health,
+      discoveredRelicIds: this.interactionSystem.getDiscoveredRelicIds(),
+      activatedInteractableIds: this.interactionSystem.getActivatedIds(),
+      dungeonExitOpen: this.envManager.isDungeonExitOpen(),
+      worldTimeMinutes: clockSnap.timeMinutes,
+      worldDayCount: clockSnap.dayCount,
+      weatherType: weatherSnap.current,
+      weatherAutoCycle: weatherSnap.autoCycleEnabled,
+    });
+  }
+
   private yieldFrame(): Promise<void> {
     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
   }
@@ -225,19 +318,53 @@ export class DungeonGameEngine {
     return Math.min(window.devicePixelRatio || 1, maxRatio);
   }
 
+  // --- Developer / Settings World Simulation Controls ---
+
+  setWorldTimeHours(hours: number): void {
+    this.dayNightManager?.setTimeHours(hours);
+    this.persistWorldProgress();
+    this.emitHudSnapshot();
+  }
+
+  setWorldTimeScale(scale: number): void {
+    this.dayNightManager?.setTimeScale(scale);
+    this.emitHudSnapshot();
+  }
+
+  setWeather(weather: WeatherType, instant = false): void {
+    this.weatherManager?.setWeather(weather, instant);
+    this.persistWorldProgress();
+    this.emitHudSnapshot();
+  }
+
+  setWeatherAutoCycle(enabled: boolean): void {
+    this.weatherManager?.setAutoCycleEnabled(enabled);
+    this.persistWorldProgress();
+    this.emitHudSnapshot();
+  }
+
+  setNpcTalking(characterId: 'mayor' | 'commander' | null): void {
+    const village = this.envManager?.getVillageRegion();
+    if (!village) return;
+    village.mayor.setTalking(characterId === 'mayor');
+    village.commander.setTalking(characterId === 'commander');
+  }
+
   setInputBlocked(blocked: boolean): void {
     this.inputBlocked = blocked;
     this.inputManager?.setInputBlocked(blocked);
   }
 
   setJoystickVector(x: number, y: number, magnitude: number): void {
-    if (this.inputBlocked) return;
+    if (this.inputBlocked || this.transitionManager.isTransitioning) return;
     this.audioSynth.unlock();
     this.inputManager?.setJoystickVector(x, y, magnitude);
   }
 
   triggerAction(): void {
-    if (this.disposed || this.paused || this.inputBlocked) return;
+    if (this.disposed || this.paused || this.inputBlocked || this.transitionManager.isTransitioning) {
+      return;
+    }
     this.audioSynth.unlock();
     if (!this.playerController.triggerAction()) return;
 
@@ -251,8 +378,74 @@ export class DungeonGameEngine {
   }
 
   triggerInteract(): void {
-    if (this.disposed || this.paused || this.inputBlocked) return;
+    if (this.disposed || this.paused || this.inputBlocked || this.transitionManager.isTransitioning) {
+      return;
+    }
     this.audioSynth.unlock();
+    const prompt = this.interactionSystem.getActivePrompt();
+    if (!prompt) return;
+
+    // 1. Leadership NPCs — open dedicated Mayor Aldric or Commander Lyra AI chat
+    if (prompt.id === 'npc_mayor') {
+      const village = this.envManager.getVillageRegion();
+      village?.mayor.setTalking(true);
+      this.audioSynth.playInteractChime('relic');
+      this.callbacks.onOpenCharacterChat?.('mayor');
+      return;
+    }
+    if (prompt.id === 'npc_commander') {
+      const village = this.envManager.getVillageRegion();
+      village?.commander.setTalking(true);
+      this.audioSynth.playInteractChime('relic');
+      this.callbacks.onOpenCharacterChat?.('commander');
+      return;
+    }
+
+    // 2. Non-AI Dummy Villagers — quick lightweight greeting
+    if (prompt.id.startsWith('villager_')) {
+      const village = this.envManager.getVillageRegion();
+      const greeting = village?.villagers.triggerVillagerGreeting(prompt.id);
+      if (greeting) {
+        this.audioSynth.playInteractChime('flame');
+        this.pushNotification(greeting.title, greeting.message);
+      }
+      return;
+    }
+
+    // 3. Dungeon Exit Gate
+    if (prompt.id === 'dungeon_exit_door') {
+      if (!this.envManager.isDungeonExitOpen()) {
+        const res = this.interactionSystem.interact();
+        this.envManager.setDungeonExitOpen(true, false);
+        this.playerController.triggerInteractAnimation(res?.targetX ?? 0, res?.targetZ ?? -21.1);
+        this.audioSynth.playGateOpen();
+        this.pushNotification(
+          'Ancient Exit Gate Opened',
+          'Walk north through the archway to enter the Whispering Forest.'
+        );
+        this.persistWorldProgress();
+        this.emitHudSnapshot();
+      } else {
+        void this.transitionToRegion('forest', 'from_dungeon');
+      }
+      return;
+    }
+
+    // 4. Forest <-> Dungeon & Forest <-> Village portals
+    if (prompt.id === 'forest_dungeon_entrance') {
+      void this.transitionToRegion('dungeon', 'from_forest');
+      return;
+    }
+    if (prompt.id === 'forest_village_gate') {
+      void this.transitionToRegion('village', 'from_forest');
+      return;
+    }
+    if (prompt.id === 'village_south_gate') {
+      void this.transitionToRegion('forest', 'from_village');
+      return;
+    }
+
+    // 5. Standard world interactables (relics, braziers, notice board, etc.)
     const result = this.interactionSystem.interact();
     if (!result) return;
 
@@ -262,7 +455,104 @@ export class DungeonGameEngine {
       result.newlyDiscoveredRelic ? `Relic Discovered · ${result.title}` : result.title,
       result.message
     );
+    this.persistWorldProgress();
     this.emitHudSnapshot();
+  }
+
+  private async transitionToRegion(
+    targetRegion: WorldRegionId,
+    origin: 'from_dungeon' | 'from_forest' | 'from_village'
+  ): Promise<void> {
+    if (!this.transitionManager.canTrigger) return;
+
+    let spawnX = 0;
+    let spawnZ = 0;
+    let spawnYaw = Math.PI;
+    let label = 'Traveling...';
+    let arrivalHint = '';
+
+    if (targetRegion === 'dungeon') {
+      const returnSpot = this.envManager.dungeonRegion.getExitPortalReturnPos();
+      spawnX = returnSpot.x;
+      spawnZ = returnSpot.z;
+      spawnYaw = returnSpot.yaw;
+      label = 'Returning to the Ancient Dungeon...';
+      arrivalHint = 'Back inside the Sanctum of Awakening.';
+    } else if (targetRegion === 'forest') {
+      if (origin === 'from_village') {
+        spawnX = FOREST_VILLAGE_GATE.returnSpawnX;
+        spawnZ = FOREST_VILLAGE_GATE.returnSpawnZ;
+        spawnYaw = 0; // Face south back along the forest trail
+        label = 'Entering the Whispering Forest...';
+        arrivalHint = 'South along the forest trail leads to the bridge and Ancient Vault.';
+      } else {
+        spawnX = FOREST_PLAYER_SPAWN.x;
+        spawnZ = FOREST_PLAYER_SPAWN.z;
+        spawnYaw = FOREST_PLAYER_SPAWN.yaw;
+        label = 'Stepping into the Whispering Forest...';
+        arrivalHint = 'Follow the northern trail past Starlight Ruins to reach Oakridge Village.';
+      }
+    } else {
+      spawnX = VILLAGE_PLAYER_SPAWN.x;
+      spawnZ = VILLAGE_PLAYER_SPAWN.z;
+      spawnYaw = VILLAGE_PLAYER_SPAWN.yaw;
+      label = 'Entering Oakridge Village...';
+      arrivalHint = 'Visit Mayor Aldric at Town Hall (north) or Commander Lyra at Headquarters (east).';
+    }
+
+    await this.transitionManager.execute(
+      { targetRegion, spawnX, spawnZ, spawnYaw, label },
+      {
+        onFadeStart: (text) => {
+          this.callbacks.onTransitionState?.(true, text);
+        },
+        onPerformSwap: async (req) => {
+          if (req.targetRegion === 'forest') {
+            const forest = await this.envManager.ensureForestLoaded();
+            this.interactionSystem.registerRegion(
+              'forest',
+              forest.interactables,
+              forest.props,
+              forest.runeCircles
+            );
+          } else if (req.targetRegion === 'village') {
+            const village = await this.envManager.ensureVillageLoaded();
+            this.interactionSystem.registerRegion(
+              'village',
+              village.interactables,
+              village.props,
+              village.runeCircles
+            );
+          }
+
+          const region = await this.envManager.activateRegion(req.targetRegion);
+          this.interactionSystem.setActiveRegion(req.targetRegion);
+          this.playerController.setGroundHeightProvider((x, z) => region.getGroundHeight(x, z));
+          this.playerController.teleport(req.spawnX, req.spawnZ, req.spawnYaw);
+          this.cameraController.setRegionLimits(region.cameraBounds, (x, z) =>
+            region.getGroundHeight(x, z)
+          );
+          this.cameraController.snapTo(
+            this.playerController.position.x,
+            this.playerController.position.y,
+            this.playerController.position.z
+          );
+          this.audioSynth.setEnvironment(req.targetRegion);
+
+          if (!this.isSoftwareGl) {
+            this.renderer.compile(this.scene, this.cameraController.camera);
+          }
+
+          this.lastLocationKey = '';
+          this.persistWorldProgress();
+          this.emitHudSnapshot();
+          this.pushNotification(region.name, arrivalHint);
+        },
+        onFadeEnd: () => {
+          this.callbacks.onTransitionState?.(false);
+        },
+      }
+    );
   }
 
   cycleCameraPreset(): void {
@@ -295,23 +585,14 @@ export class DungeonGameEngine {
 
   private applyGraphicsPreset(quality: GraphicsQuality): void {
     const preset = GRAPHICS_PRESETS[quality];
-    if (!this.renderer || !this.materials || !this.torchSystem) return;
+    if (!this.renderer || !this.materials || !this.envManager) return;
 
     this.renderer.setPixelRatio(this.computeEffectivePixelRatio(preset.maxPixelRatio));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadowsEnabled;
 
-    if (this.scene.fog instanceof THREE.FogExp2) {
-      this.scene.fog.density = preset.fogDensity;
-    }
-
     this.materials.rebuildForResolution(preset.textureSize);
-    this.torchSystem.configureQuality(
-      preset.maxActiveTorchLights,
-      preset.shadowsEnabled,
-      preset.shadowMapSize,
-      this.isSoftwareGl
-    );
-    this.particles.setParticleCount(preset.particleCount);
+    this.envManager.applyQuality(quality, this.isSoftwareGl);
+    this.weatherManager?.setQuality(quality);
   }
 
   private handleAutoDowngrade = (): void => {
@@ -338,18 +619,23 @@ export class DungeonGameEngine {
     });
   }
 
-  private emitHudSnapshot(): void {
-    if (!this.playerController || !this.interactionSystem) return;
+  /**
+   * Synchronously computes the latest authoritative HUD/world snapshot.
+   * Used for HUD updates, AETHER, Mayor Aldric, and Commander Lyra grounding.
+   */
+  getLiveHudSnapshot(): EngineHudSnapshot | null {
+    if (!this.playerController || !this.interactionSystem || !this.envManager) return null;
     const snap = this.playerController.getSnapshot();
-    const room = getRoomAtPosition(snap.x, snap.z);
+    const region = this.envManager.getActiveRegion();
+    const loc = region.getLocationInfo(snap.x, snap.z);
+    const village = this.envManager.getVillageRegion();
 
-    if (this.lastRoomId && this.lastRoomId !== room.id) {
-      this.pushNotification(room.name, room.subtitle);
-    }
-    this.lastRoomId = room.id;
-
-    this.callbacks.onHudUpdate({
+    return {
+      regionId: region.id,
+      regionName: region.name,
+      isOutdoor: region.isOutdoor,
       playerX: snap.x,
+      playerY: snap.y,
       playerZ: snap.z,
       playerYaw: snap.yaw,
       playerState: snap.state,
@@ -358,16 +644,34 @@ export class DungeonGameEngine {
       stamina: snap.stamina,
       maxStamina: snap.maxStamina,
       actionCooldownNorm: snap.actionCooldownNorm,
-      roomId: room.id,
-      roomName: room.name,
-      roomSubtitle: room.subtitle,
+      roomId: loc.id,
+      roomName: loc.name,
+      roomSubtitle: loc.subtitle,
+      nearbyLandmarks: loc.nearbyLandmarks,
+      dungeonExitOpen: this.envManager.isDungeonExitOpen(),
       relicsFound: this.interactionSystem.getDiscoveredRelicCount(),
       totalRelics: this.interactionSystem.totalRelics,
       discoveredRelics: this.interactionSystem.getDiscoveredRelicTitles(),
       activePrompt: this.interactionSystem.getActivePrompt(),
       cameraPresetLabel: CAMERA_PRESETS[this.cameraPresetIndex].label,
       activeQuality: this.settings.graphicsQuality,
-    });
+      clock: this.dayNightManager.getClockSnapshot(),
+      weather: this.weatherManager.getSnapshot(),
+      villageSummary: village?.getPopulationSummary(),
+    };
+  }
+
+  private emitHudSnapshot(): void {
+    const snapshot = this.getLiveHudSnapshot();
+    if (!snapshot) return;
+
+    const locationKey = `${snapshot.regionId}:${snapshot.roomId}`;
+    if (this.lastLocationKey && this.lastLocationKey !== locationKey) {
+      this.pushNotification(snapshot.roomName, snapshot.roomSubtitle);
+    }
+    this.lastLocationKey = locationKey;
+
+    this.callbacks.onHudUpdate(snapshot);
   }
 
   private tick = (): void => {
@@ -378,30 +682,95 @@ export class DungeonGameEngine {
 
     if (!this.paused && !this.contextLost) {
       this.elapsed += dt;
+      this.transitionManager.update(dt);
 
-      const moveInput = this.inputManager.getMoveInput();
+      const activeRegion = this.envManager.getActiveRegion();
+      const moveInput = this.transitionManager.isTransitioning
+        ? { moveX: 0, moveZ: 0, magnitude: 0 }
+        : this.inputManager.getMoveInput();
+
       this.playerController.update(dt, this.elapsed, moveInput, () => {
-        this.audioSynth.playFootstep();
+        const footstepSurface =
+          activeRegion.id === 'forest' ? 'grass' : 'stone';
+        this.audioSynth.playFootstep(footstepSurface);
       });
 
       const px = this.playerController.position.x;
+      const py = this.playerController.position.y;
       const pz = this.playerController.position.z;
 
       this.cameraController.update(
         dt,
         px,
+        py,
         pz,
         this.playerController.velocity.x,
         this.playerController.velocity.z
       );
 
-      this.torchSystem.update(this.elapsed, px, pz);
-      this.particles.update(dt, this.elapsed);
+      // Update continuous world clock & outdoor Day/Night + Weather atmosphere
+      const celestial = this.dayNightManager.update(
+        dt,
+        activeRegion.isOutdoor,
+        px,
+        pz,
+        this.weatherManager.getCloudCover()
+      );
+      this.weatherManager.update({
+        dt,
+        elapsed: this.elapsed,
+        isOutdoor: activeRegion.isOutdoor,
+        scene: this.scene,
+        celestial,
+        outdoorRegion: this.envManager.getOutdoorAtmosphereTarget(),
+        playerX: px,
+        playerY: py,
+        playerZ: pz,
+        onThunder: (strength) => this.audioSynth.playThunder(strength),
+      });
+
+      const weatherSnap = this.weatherManager.getSnapshot();
+      const rainAudio =
+        weatherSnap.current === 'rain' || weatherSnap.current === 'thunderstorm'
+          ? weatherSnap.intensity
+          : weatherSnap.wetness * 0.4;
+      this.audioSynth.setWeatherAudio(rainAudio, weatherSnap.windStrength);
+      this.audioSynth.updateAmbience(dt, celestial.nightFactor < 0.45 && weatherSnap.snowCoverage < 0.4);
+
+      this.envManager.update(dt, this.elapsed, px, pz);
       this.interactionSystem.update(dt, this.elapsed, px, pz);
+
+      // Check spatial portal crossings across all 3 connected regions
+      if (this.transitionManager.canTrigger) {
+        if (
+          activeRegion.id === 'dungeon' &&
+          this.envManager.dungeonRegion.isPlayerExitingToForest(px, pz)
+        ) {
+          void this.transitionToRegion('forest', 'from_dungeon');
+        } else if (activeRegion.id === 'forest') {
+          const forest = this.envManager.getForestRegion();
+          if (forest?.isPlayerEnteringDungeon(px, pz)) {
+            void this.transitionToRegion('dungeon', 'from_forest');
+          } else if (forest?.isPlayerEnteringVillage(px, pz)) {
+            void this.transitionToRegion('village', 'from_forest');
+          }
+        } else if (
+          activeRegion.id === 'village' &&
+          this.envManager.getVillageRegion()?.isPlayerReturningToForest(px, pz)
+        ) {
+          void this.transitionToRegion('forest', 'from_village');
+        }
+      }
 
       this.renderer.render(this.scene, this.cameraController.camera);
 
-      // Throttled HUD updates (~15Hz) keep React completely light on mobile CPUs
+      // Periodic autosave (every 4s) so region, position, clock, and weather survive reloads
+      this.saveAccum += dt;
+      if (this.saveAccum >= 4.0) {
+        this.saveAccum = 0;
+        this.persistWorldProgress();
+      }
+
       this.hudEmitAccum += dt;
       if (this.hudEmitAccum >= 0.066) {
         this.hudEmitAccum = 0;
@@ -427,9 +796,6 @@ export class DungeonGameEngine {
     }
   };
 
-  /**
-   * Software-WebGL GPU fence pacing (prevents main-thread starvation on SwiftShader/llvmpipe).
-   */
   private afterDraw(cb: () => void): void {
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     if (!gl || typeof gl.fenceSync !== 'function') {
@@ -464,7 +830,14 @@ export class DungeonGameEngine {
     this.cameraController.resize(width, height);
   };
 
+  private handlePageHide = (): void => {
+    this.persistWorldProgress();
+  };
+
   private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.persistWorldProgress();
+    }
     this.paused = document.hidden;
     if (!this.paused) {
       this.clock.getDelta();
@@ -474,27 +847,30 @@ export class DungeonGameEngine {
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
     this.contextLost = true;
-    this.pushNotification('Graphics Context Paused', 'Restoring WebGL dungeon view...');
+    this.pushNotification('Graphics Context Paused', 'Restoring WebGL world view...');
   };
 
   private handleContextRestored = (): void => {
     this.contextLost = false;
     this.clock.getDelta();
-    this.pushNotification('Graphics Restored', 'Dungeon rendering resumed.');
+    this.pushNotification('Graphics Restored', '3D rendering resumed.');
   };
 
   dispose(): void {
+    this.persistWorldProgress();
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('orientationchange', this.handleResize);
+    window.removeEventListener('pagehide', this.handlePageHide);
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
 
     this.inputManager?.dispose();
     this.audioSynth.dispose();
+    this.envManager?.dispose();
     this.tracker.disposeAll();
     this.envRenderTarget?.dispose();
 

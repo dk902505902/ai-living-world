@@ -1,6 +1,9 @@
 import { ActiveInteractablePrompt } from '../interaction/InteractionSystem';
+import { VillagePopulationSummary } from '../npc/DummyVillagerSystem';
 import { PlayerAnimState } from '../player/PlayerModel';
 import { GraphicsQuality } from '../rendering/GraphicsConfig';
+import { WorldClockSnapshot } from '../world/time/WorldClock';
+import { WeatherSnapshot } from '../world/weather/WeatherTypes';
 import { PerformanceMetrics } from './PerformanceMonitor';
 
 export type JoystickSize = 'compact' | 'standard' | 'large';
@@ -22,8 +25,14 @@ export interface HudNotification {
   body: string;
 }
 
+export type WorldRegionId = 'dungeon' | 'forest' | 'village';
+
 export interface EngineHudSnapshot {
+  regionId: WorldRegionId;
+  regionName: string;
+  isOutdoor: boolean;
   playerX: number;
+  playerY: number;
   playerZ: number;
   playerYaw: number;
   playerState: PlayerAnimState;
@@ -35,12 +44,17 @@ export interface EngineHudSnapshot {
   roomId: string;
   roomName: string;
   roomSubtitle: string;
+  nearbyLandmarks: string[];
+  dungeonExitOpen: boolean;
   relicsFound: number;
   totalRelics: number;
   discoveredRelics: string[];
   activePrompt: ActiveInteractablePrompt | null;
   cameraPresetLabel: string;
   activeQuality: GraphicsQuality;
+  clock: WorldClockSnapshot;
+  weather: WeatherSnapshot;
+  villageSummary?: VillagePopulationSummary;
 }
 
 export interface EngineCallbacks {
@@ -52,4 +66,6 @@ export interface EngineCallbacks {
   onNotification: (notification: HudNotification) => void;
   onAutoQualityChange: (newQuality: GraphicsQuality) => void;
   onToggleSettings: () => void;
+  onTransitionState?: (active: boolean, label?: string) => void;
+  onOpenCharacterChat?: (characterId: 'mayor' | 'commander') => void;
 }

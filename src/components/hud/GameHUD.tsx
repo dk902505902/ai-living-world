@@ -131,6 +131,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </span>
           </div>
 
+          {/* Compact world time & weather readout */}
+          {hud.clock && hud.weather && (
+            <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-300/85 whitespace-nowrap">
+              <span className="font-mono-num text-amber-200/95">
+                Day {hud.clock.dayCount} · {hud.clock.formattedTime}
+              </span>
+              <span aria-hidden="true" className="text-slate-500">
+                ·
+              </span>
+              <span className="text-sky-200/90 truncate">{hud.weather.label}</span>
+            </div>
+          )}
+
           {/* Optional live performance metrics when enabled in Settings */}
           {settings.showPerformanceStats && metrics && (
             <div className="mt-1 pt-1 border-t border-white/10 flex items-center gap-2 text-[10px] font-mono-num text-slate-300 whitespace-nowrap">
@@ -199,6 +212,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           <Minimap
+            regionId={hud.regionId}
             playerX={hud.playerX}
             playerZ={hud.playerZ}
             playerYaw={hud.playerYaw}

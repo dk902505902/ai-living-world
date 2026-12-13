@@ -29,7 +29,7 @@ export interface InteractableSceneObject {
   flameGroup?: THREE.Object3D;
   ringMesh?: THREE.Object3D;
   accentLight?: THREE.PointLight;
-  highlightRing: THREE.Mesh;
+  highlightRing?: THREE.Mesh;
 }
 
 export interface BuiltDungeonResult {
@@ -828,11 +828,13 @@ export class DungeonBuilder {
       }
 
       // Subtle interactive proximity highlight ring on floor (hidden until player approaches)
+      const ringInner = Math.max(0.55, def.radius + 0.16);
+      const ringOuter = ringInner + 0.16;
       const highlightRing = new THREE.Mesh(
-        new THREE.RingGeometry(def.radius + 0.16, def.radius + 0.3, 28),
+        new THREE.RingGeometry(ringInner, ringOuter, 28),
         this.tracker.trackMaterial(
           new THREE.MeshBasicMaterial({
-            color: 0xf5b84c,
+            color: def.type === 'door' ? 0x6ee7b7 : 0xf5b84c,
             transparent: true,
             opacity: 0.0,
             side: THREE.DoubleSide,

@@ -15,6 +15,11 @@ export interface FallbackExecutionOptions {
   temperature?: number;
   signal?: AbortSignal;
   onStatusUpdate?: (statusText: string) => void;
+  /** Optional per-character overrides (Phase 4 independent AI citizens) */
+  preferredKeyId?: string | null;
+  modelIdOverride?: string;
+  fallbackModelsOverride?: string[];
+  fallbackEnabled?: boolean;
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -47,22 +52,49 @@ export class AIFallbackManager {
   constructor(private keyManager: AIKeyManager) {}
 
   async executeChat(options: FallbackExecutionOptions): Promise<AICompletionResult> {
-    const { provider, adapter, messages, maxTokens, temperature, signal, onStatusUpdate } = options;
+    const {
+      provider,
+      adapter,
+      messages,
+      maxTokens,
+      temperature,
+      signal,
+      onStatusUpdate,
+      preferredKeyId,
+      modelIdOverride,
+      fallbackModelsOverride,
+      fallbackEnabled = true,
+    } = options;
 
-    const primaryModel = provider.modelId.trim();
+    const primaryModel = (modelIdOverride?.trim() || provider.modelId).trim();
     if (!primaryModel) {
       throw new ProviderRequestError(
-        'No Model ID is configured for the active provider. Open AI Settings to set a model.',
+        'No Model ID is configured for the selected provider/character. Set a Model ID in Settings.',
         'configuration'
       );
     }
 
-    const modelQueue = [
-      primaryModel,
-      ...provider.fallbackModels.map((m) => m.trim()).filter((m) => m && m !== primaryModel),
-    ];
+    const rawFallbacks =
+      fallbackModelsOverride && fallbackModelsOverride.length > 0
+        ? fallbackModelsOverride
+        : provider.fallbackModels;
 
-    const keys = await this.keyManager.getEligibleKeys(provider.id);
+    const modelQueue = fallbackEnabled
+      ? [
+          primaryModel,
+          ...rawFallbacks.map((m) => m.trim()).filter((m) => m && m !== primaryModel),
+        ]
+      : [primaryModel];
+
+    let keys = await this.keyManager.getEligibleKeys(provider.id);
+    if (preferredKeyId) {
+      const preferred = keys.find((k) => k.id === preferredKeyId);
+      if (preferred) {
+        keys = fallbackEnabled
+          ? [preferred, ...keys.filter((k) => k.id !== preferredKeyId)]
+          : [preferred];
+      }
+    }
     if (keys.length === 0) {
       throw new ProviderRequestError(
         'No active API keys are available for this provider. Add or re-enable a valid key in AI Settings.',

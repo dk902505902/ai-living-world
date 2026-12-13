@@ -1,11 +1,13 @@
 export const AI_DB_NAME = 'ai-living-world-ai';
-export const AI_DB_VERSION = 1;
+export const AI_DB_VERSION = 2;
 
 export const AI_STORES = {
   PROVIDERS: 'providers',
   API_KEYS: 'apiKeys',
   CONVERSATIONS: 'conversations',
   PREFERENCES: 'aiPreferences',
+  CHARACTER_CONFIGS: 'characterConfigs',
+  CHARACTER_MEMORIES: 'characterMemories',
 } as const;
 
 export type AIStoreName = (typeof AI_STORES)[keyof typeof AI_STORES];
@@ -36,6 +38,7 @@ export function openAIDatabase(): Promise<IDBDatabase> {
       request.onupgradeneeded = () => {
         const db = request.result;
 
+        // Preserve all Phase 2 v1 stores untouched
         if (!db.objectStoreNames.contains(AI_STORES.PROVIDERS)) {
           db.createObjectStore(AI_STORES.PROVIDERS, { keyPath: 'id' });
         }
@@ -51,6 +54,15 @@ export function openAIDatabase(): Promise<IDBDatabase> {
 
         if (!db.objectStoreNames.contains(AI_STORES.PREFERENCES)) {
           db.createObjectStore(AI_STORES.PREFERENCES, { keyPath: 'id' });
+        }
+
+        // Phase 4 v2 stores: independent character AI configs & private memories
+        if (!db.objectStoreNames.contains(AI_STORES.CHARACTER_CONFIGS)) {
+          db.createObjectStore(AI_STORES.CHARACTER_CONFIGS, { keyPath: 'characterId' });
+        }
+
+        if (!db.objectStoreNames.contains(AI_STORES.CHARACTER_MEMORIES)) {
+          db.createObjectStore(AI_STORES.CHARACTER_MEMORIES, { keyPath: 'characterId' });
         }
       };
 
@@ -112,8 +124,8 @@ export function runStoreTransaction<T>(
 }
 
 /**
- * Deletes all AI providers, API keys, conversations, and AI preferences from IndexedDB.
- * Leaves Phase 1 game settings in localStorage completely untouched.
+ * Deletes all AI providers, API keys, conversations, AI preferences, and character
+ * configs/memories from IndexedDB. Leaves game settings and world saves untouched.
  */
 export async function clearAllAIData(): Promise<void> {
   const db = await openAIDatabase();
@@ -122,13 +134,17 @@ export async function clearAllAIData(): Promise<void> {
     AI_STORES.API_KEYS,
     AI_STORES.CONVERSATIONS,
     AI_STORES.PREFERENCES,
+    AI_STORES.CHARACTER_CONFIGS,
+    AI_STORES.CHARACTER_MEMORIES,
   ];
 
   await new Promise<void>((resolve, reject) => {
     try {
       const tx = db.transaction(stores, 'readwrite');
       for (const s of stores) {
-        tx.objectStore(s).clear();
+        if (db.objectStoreNames.contains(s)) {
+          tx.objectStore(s).clear();
+        }
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(new Error('Failed to clear local AI data from IndexedDB.'));
