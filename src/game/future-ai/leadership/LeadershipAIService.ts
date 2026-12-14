@@ -336,6 +336,102 @@ export class LeadershipAIService {
       commanderReply: cmdCompletion.content,
     };
   }
+
+  /**
+   * Explicit, on-demand World Owner Joint Leadership Council (Phase 8/9 real AI cooperation).
+   * Triggered ONLY when the World Owner presses the council button — zero continuous polling.
+   * Uses Mayor Aldric's own configured AI provider/model/key, then passes Mayor's real response
+   * to Commander Lyra's own configured AI provider/model/key while keeping private memories separate.
+   * Never returns fake AI replies if either leader's AI provider is not configured.
+   */
+  async runJointLeadershipCouncil(params: {
+    topic: string;
+    hud: EngineHudSnapshot;
+    signal?: AbortSignal;
+  }): Promise<{
+    ok: boolean;
+    reason?: string;
+    mayorNote?: string;
+    mayorProvider?: string;
+    commanderReply?: string;
+    commanderProvider?: string;
+  }> {
+    await aiProviderManager.initialize();
+    const mayorCfg = await this.configRepo.getConfig('mayor');
+    const commanderCfg = await this.configRepo.getConfig('commander');
+
+    const mayorReady = aiProviderManager.isCharacterReady(mayorCfg);
+    const cmdReady = aiProviderManager.isCharacterReady(commanderCfg);
+    if (!mayorReady.ready || !cmdReady.ready) {
+      const missing: string[] = [];
+      if (!mayorReady.ready) missing.push(`Mayor Aldric (${mayorReady.reason || 'not configured'})`);
+      if (!cmdReady.ready) missing.push(`Commander Lyra (${cmdReady.reason || 'not configured'})`);
+      return {
+        ok: false,
+        reason: `Configure real AI providers for both leaders first in AETHER -> Settings -> AI Citizens: ${missing.join(' & ')}.`,
+      };
+    }
+
+    const [mayorMem, cmdMem] = await Promise.all([
+      this.memoryRepo.getMemory('mayor'),
+      this.memoryRepo.getMemory('commander'),
+    ]);
+
+    const mayorCompletion = await aiProviderManager.sendCharacterChatRequest({
+      characterConfig: mayorCfg,
+      messages: [
+        { role: 'system', content: buildLeadershipSystemPrompt('mayor', mayorMem.entries) },
+        {
+          role: 'user',
+          content: buildLeadershipTurnPrompt(
+            `The World Owner convened a Joint Leadership Council on "${params.topic}". In 2 concise sentences grounded strictly in live economy, research, and spaceship data, propose the next priority for Oakridge and note what security support you need from Commander Lyra.`,
+            params.hud
+          ),
+        },
+      ],
+      signal: params.signal,
+    });
+
+    const cmdCompletion = await aiProviderManager.sendCharacterChatRequest({
+      characterConfig: commanderCfg,
+      messages: [
+        { role: 'system', content: buildLeadershipSystemPrompt('commander', cmdMem.entries) },
+        {
+          role: 'user',
+          content: buildLeadershipTurnPrompt(
+            `Joint Leadership Council convened by the World Owner on "${params.topic}". Mayor Aldric stated: "${mayorCompletion.content}". Respond in 2 concise sentences with your tactical security assessment (Research Centre & Launch Site readiness) and await the World Owner's decision.`,
+            params.hud
+          ),
+        },
+      ],
+      signal: params.signal,
+    });
+
+    const day = params.hud.clock?.dayCount ?? 1;
+    const time = params.hud.clock?.formattedTime ?? '09:30';
+    await Promise.all([
+      this.memoryRepo.appendMemory('mayor', {
+        category: 'leadership_briefing',
+        summary: `Joint Council (${params.topic}): Coordinated with Commander Lyra; she advised "${cmdCompletion.content.slice(0, 88)}"`,
+        day,
+        time,
+      }),
+      this.memoryRepo.appendMemory('commander', {
+        category: 'leadership_briefing',
+        summary: `Joint Council (${params.topic}): Reviewed Mayor Aldric's plan "${mayorCompletion.content.slice(0, 88)}"`,
+        day,
+        time,
+      }),
+    ]);
+
+    return {
+      ok: true,
+      mayorNote: mayorCompletion.content,
+      mayorProvider: `${mayorCompletion.providerName} (${mayorCompletion.modelUsed})`,
+      commanderReply: cmdCompletion.content,
+      commanderProvider: `${cmdCompletion.providerName} (${cmdCompletion.modelUsed})`,
+    };
+  }
 }
 
 export const leadershipAIService = new LeadershipAIService();

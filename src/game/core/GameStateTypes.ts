@@ -4,12 +4,20 @@ import { VillageCivilizationSnapshot } from '../future-civilization/VillageCivil
 import { VillagePopulationSummary } from '../npc/DummyVillagerSystem';
 import { PlayerAnimState } from '../player/PlayerModel';
 import { GraphicsQuality } from '../rendering/GraphicsConfig';
+import { TechSpaceSnapshot } from '../technology/TechnologyTypes';
 import { VillageDynamicState } from '../world/regions/VillageMapData';
 import { WorldClockSnapshot } from '../world/time/WorldClock';
 import { WeatherSnapshot } from '../world/weather/WeatherTypes';
 import { PerformanceMetrics } from './PerformanceMonitor';
 
-export type VillagePanelTab = 'tasks' | 'economy' | 'market' | 'villagers' | 'chronicle';
+export type VillagePanelTab =
+  | 'tasks'
+  | 'economy'
+  | 'market'
+  | 'research'
+  | 'spaceport'
+  | 'villagers'
+  | 'chronicle';
 
 export type JoystickSize = 'compact' | 'standard' | 'large';
 export type CameraViewMode = 'shoulder' | 'top';
@@ -33,7 +41,7 @@ export interface HudNotification {
   body: string;
 }
 
-export type WorldRegionId = 'dungeon' | 'forest' | 'village';
+export type WorldRegionId = 'dungeon' | 'forest' | 'village' | 'space';
 
 export interface EngineHudSnapshot {
   regionId: WorldRegionId;
@@ -67,6 +75,7 @@ export interface EngineHudSnapshot {
   villageState?: VillageDynamicState;
   villageCivilization?: VillageCivilizationSnapshot;
   villageEconomy?: EconomySnapshot;
+  techSpace?: TechSpaceSnapshot;
 }
 
 export interface EngineCallbacks {

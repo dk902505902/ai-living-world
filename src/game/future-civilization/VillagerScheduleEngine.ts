@@ -173,6 +173,103 @@ export const OAKRIDGE_VILLAGER_PROFILES: VillagerIdentityProfile[] = [
   },
 ];
 
+/**
+ * Phase 8 & 9 Scientific and Aerospace Specialists.
+ * Activated in 3D Oakridge once the Science & Research Centre is built and staff are recruited.
+ */
+export const OAKRIDGE_TECH_STAFF_PROFILES: VillagerIdentityProfile[] = [
+  {
+    id: 'villager_scientist_1',
+    name: 'Dr. Clara',
+    role: 'scientist',
+    personality: 'Curious, methodical & visionary',
+    bio: 'Chief Scientist of Oakridge leading alloy, energy, and orbital studies at the Science Centre.',
+    homeStationId: 'town_hall_steps',
+    workStationId: 'science_centre',
+    secondaryWorkStationId: 'space_facility',
+    recreationStationId: 'town_square',
+    socialBonds: [
+      { targetId: 'villager_researcher_1', targetName: 'Marcus', relation: 'Lab Partner', affinity: 88 },
+      { targetId: 'villager_engineer_1', targetName: 'Soren', relation: 'Spacecraft Co-Lead', affinity: 84 },
+    ],
+  },
+  {
+    id: 'villager_researcher_1',
+    name: 'Marcus',
+    role: 'researcher',
+    personality: 'Analytical & thorough',
+    bio: 'Materials researcher charting heat resistance, mineral purity, and orbital trajectories.',
+    homeStationId: 'gathering_well',
+    workStationId: 'science_centre',
+    secondaryWorkStationId: 'warehouse',
+    recreationStationId: 'town_square',
+    socialBonds: [
+      { targetId: 'villager_scientist_1', targetName: 'Dr. Clara', relation: 'Lab Partner', affinity: 88 },
+      { targetId: 'villager_inventor_1', targetName: 'Lyssa', relation: 'Prototype Analyst', affinity: 80 },
+    ],
+  },
+  {
+    id: 'villager_engineer_1',
+    name: 'Soren',
+    role: 'engineer',
+    personality: 'Precise & pragmatic',
+    bio: 'Lead Aerospace Engineer overseeing structural trusses, gantry rigs, and spacecraft hull assembly.',
+    homeStationId: 'builder_yard',
+    workStationId: 'space_facility',
+    secondaryWorkStationId: 'launch_pad',
+    recreationStationId: 'gathering_well',
+    socialBonds: [
+      { targetId: 'villager_builder_1', targetName: 'Garrick', relation: 'Master Craft Allies', affinity: 86 },
+      { targetId: 'villager_technician_1', targetName: 'Kael', relation: 'Assembly Crew', affinity: 85 },
+    ],
+  },
+  {
+    id: 'villager_inventor_1',
+    name: 'Lyssa',
+    role: 'inventor',
+    personality: 'Energetic & inventive',
+    bio: 'Propulsion and instrument inventor prototyping combustion nozzles, coils, and star-trackers.',
+    homeStationId: 'town_square',
+    workStationId: 'science_centre',
+    secondaryWorkStationId: 'space_facility',
+    recreationStationId: 'town_square',
+    socialBonds: [
+      { targetId: 'villager_blacksmith_1', targetName: 'Doran', relation: 'Alloy Forging Partner', affinity: 82 },
+      { targetId: 'villager_scientist_1', targetName: 'Dr. Clara', relation: 'Research Colleague', affinity: 85 },
+    ],
+  },
+  {
+    id: 'villager_technician_1',
+    name: 'Kael',
+    role: 'technician',
+    personality: 'Focused & dependable',
+    bio: 'Systems technician wiring energy cells, telemetry relays, and life-support diagnostics.',
+    homeStationId: 'gathering_well',
+    workStationId: 'space_facility',
+    secondaryWorkStationId: 'science_centre',
+    recreationStationId: 'gathering_well',
+    socialBonds: [
+      { targetId: 'villager_engineer_1', targetName: 'Soren', relation: 'Assembly Crew', affinity: 85 },
+      { targetId: 'villager_researcher_1', targetName: 'Marcus', relation: 'Lab Systems Support', affinity: 79 },
+    ],
+  },
+];
+
+export const ALL_OAKRIDGE_PROFILES: VillagerIdentityProfile[] = [
+  ...OAKRIDGE_VILLAGER_PROFILES,
+  ...OAKRIDGE_TECH_STAFF_PROFILES,
+];
+
+export function isTechStaffOccupation(role: VillagerIdentityProfile['role']): boolean {
+  return (
+    role === 'scientist' ||
+    role === 'researcher' ||
+    role === 'engineer' ||
+    role === 'inventor' ||
+    role === 'technician'
+  );
+}
+
 export function resolveScheduleBlock(hoursInput: number): ScheduleBlock {
   const h = ((hoursInput % 24) + 24) % 24;
   if (h >= 6 && h < 12) return 'morning';
@@ -225,6 +322,24 @@ function resolveGuardPatrolStation(
     return {
       stationId: stations[subCycle % stations.length],
       activityLabel: 'Patrolling Oakridge Town Square',
+    };
+  }
+  if (guardPost === 'research_centre') {
+    const stations = isHenrik
+      ? ['science_centre', 'north_gate_watch', 'space_facility']
+      : ['space_facility', 'science_centre', 'north_gate_east'];
+    return {
+      stationId: stations[subCycle % stations.length],
+      activityLabel: 'Guarding Science & Research Centre',
+    };
+  }
+  if (guardPost === 'launch_site') {
+    const stations = isHenrik
+      ? ['launch_security_post', 'launch_pad', 'space_facility']
+      : ['launch_pad', 'launch_security_post', 'science_centre'];
+    return {
+      stationId: stations[subCycle % stations.length],
+      activityLabel: 'Securing Spaceship Launch Perimeter',
     };
   }
 
@@ -342,6 +457,35 @@ export function resolveScheduledRoutine(
           isResting: false,
           isSheltering: false,
         };
+      case 'scientist':
+      case 'researcher':
+      case 'inventor':
+        return {
+          scheduleBlock: block,
+          stationId: 'science_centre',
+          activityLabel:
+            profile.role === 'scientist'
+              ? 'Conducting morning laboratory research'
+              : profile.role === 'researcher'
+                ? 'Analyzing alloy & energy data logs'
+                : 'Prototyping scientific apparatus',
+          animMode: 'work',
+          isResting: false,
+          isSheltering: false,
+        };
+      case 'engineer':
+      case 'technician':
+        return {
+          scheduleBlock: block,
+          stationId: subCycle % 2 === 0 ? 'science_centre' : 'space_facility',
+          activityLabel:
+            profile.role === 'engineer'
+              ? 'Drafting structural aerospace schematics'
+              : 'Calibrating electrical lab instruments',
+          animMode: 'work',
+          isResting: false,
+          isSheltering: false,
+        };
       default:
         return {
           scheduleBlock: block,
@@ -398,6 +542,33 @@ export function resolveScheduledRoutine(
           isResting: false,
           isSheltering: false,
         };
+      case 'scientist':
+      case 'researcher':
+      case 'inventor':
+        return {
+          scheduleBlock: block,
+          stationId: subCycle % 3 === 2 ? 'space_facility' : 'science_centre',
+          activityLabel:
+            subCycle % 3 === 2
+              ? 'Testing aerospace telemetry at Space Facility'
+              : 'Running afternoon lab experiments',
+          animMode: 'work',
+          isResting: false,
+          isSheltering: false,
+        };
+      case 'engineer':
+      case 'technician':
+        return {
+          scheduleBlock: block,
+          stationId: subCycle % 3 === 2 ? 'launch_pad' : 'space_facility',
+          activityLabel:
+            subCycle % 3 === 2
+              ? 'Inspecting northern launch pad foundations'
+              : 'Fabricating precision aerospace components',
+          animMode: 'work',
+          isResting: false,
+          isSheltering: false,
+        };
       default:
         return {
           scheduleBlock: block,
@@ -411,7 +582,7 @@ export function resolveScheduledRoutine(
     }
   }
 
-  // Evening (17:00 - 20:59): Socializing, market dusk bustle, winding down
+  // Evening (17:00 - 20:59): Socializing, market dusk bustle, evening lab shift
   switch (profile.role) {
     case 'merchant':
       return {
@@ -429,6 +600,22 @@ export function resolveScheduledRoutine(
         stationId: subCycle % 2 === 0 ? 'gathering_well' : 'town_square_east',
         activityLabel: 'Cooling off after forge shift',
         animMode: 'idle',
+        isResting: false,
+        isSheltering: false,
+      };
+    case 'scientist':
+    case 'researcher':
+    case 'engineer':
+    case 'inventor':
+    case 'technician':
+      return {
+        scheduleBlock: block,
+        stationId: subCycle % 2 === 0 ? 'science_centre' : 'town_square',
+        activityLabel:
+          subCycle % 2 === 0
+            ? 'Logging evening observatory & lab measurements'
+            : 'Discussing breakthroughs in Town Square',
+        animMode: subCycle % 2 === 0 ? 'work' : 'talk',
         isResting: false,
         isSheltering: false,
       };

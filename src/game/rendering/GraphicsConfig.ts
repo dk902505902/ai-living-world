@@ -74,7 +74,7 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
     maxActiveTorchLights: 2,
     particleCount: 32,
     fogDensity: 0.038,
-    outdoorFogMultiplier: 1.9,
+    outdoorFogMultiplier: 2.15,
     viewDistance: 92,
     antialias: false,
     propDensity: 0.28,

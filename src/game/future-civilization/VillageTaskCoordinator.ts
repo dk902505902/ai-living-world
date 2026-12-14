@@ -12,6 +12,9 @@ import {
 import { LeadershipCharacterId } from '../future-ai/types/LeadershipAITypes';
 import {
   VILLAGE_EXPANSION_PLOTS,
+  VILLAGE_LAUNCH_PAD_DEF,
+  VILLAGE_SCIENCE_CENTRE_DEF,
+  VILLAGE_SPACE_FACILITY_DEF,
   VILLAGE_STORAGE_ANNEX_DEF,
   VILLAGE_WORKSHOP_DEF,
   VILLAGER_STATIONS,
@@ -26,7 +29,7 @@ import {
   VillageResources,
   VillageTask,
 } from './VillageCivilizationTypes';
-import { OAKRIDGE_VILLAGER_PROFILES } from './VillagerScheduleEngine';
+import { ALL_OAKRIDGE_PROFILES } from './VillagerScheduleEngine';
 
 export interface TaskActionSpec {
   actionId: VillageOrderActionId;
@@ -123,6 +126,71 @@ const TASK_ACTION_SPECS: Record<VillageOrderActionId, TaskActionSpec> = {
     defaultStationId: 'north_gate_watch',
     durationSec: 11,
   },
+  // Phase 8 + Phase 9 Technology & Space Programme Orders
+  build_science_centre: {
+    actionId: 'build_science_centre',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_builder_1', 'villager_blacksmith_1'],
+    defaultStationId: 'science_centre',
+    durationSec: 14,
+  },
+  expand_science_centre: {
+    actionId: 'expand_science_centre',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_builder_1', 'villager_blacksmith_1'],
+    defaultStationId: 'science_centre',
+    durationSec: 15,
+  },
+  recruit_tech_staff: {
+    actionId: 'recruit_tech_staff',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_citizen_1'],
+    defaultStationId: 'town_hall_steps',
+    durationSec: 6,
+  },
+  build_space_facility: {
+    actionId: 'build_space_facility',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_builder_1', 'villager_blacksmith_1'],
+    defaultStationId: 'space_facility',
+    durationSec: 16,
+  },
+  approve_space_programme: {
+    actionId: 'approve_space_programme',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_citizen_1'],
+    defaultStationId: 'town_hall_steps',
+    durationSec: 5,
+  },
+  advance_spaceship_stage: {
+    actionId: 'advance_spaceship_stage',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_builder_1', 'villager_engineer_1'],
+    defaultStationId: 'launch_pad',
+    durationSec: 12,
+  },
+  secure_research_centre: {
+    actionId: 'secure_research_centre',
+    allowedLeader: 'commander',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_guard_1', 'villager_guard_2'],
+    defaultStationId: 'science_centre',
+    durationSec: 9,
+  },
+  secure_launch_site: {
+    actionId: 'secure_launch_site',
+    allowedLeader: 'commander',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_guard_1', 'villager_guard_2'],
+    defaultStationId: 'launch_security_post',
+    durationSec: 10,
+  },
 };
 
 function clampResource(val: number): number {
@@ -131,7 +199,7 @@ function clampResource(val: number): number {
 
 function resolveNpcNames(ids: string[]): string[] {
   return ids.map(
-    (id) => OAKRIDGE_VILLAGER_PROFILES.find((p) => p.id === id)?.name ?? id
+    (id) => ALL_OAKRIDGE_PROFILES.find((p) => p.id === id)?.name ?? id
   );
 }
 
@@ -147,6 +215,7 @@ export interface CoordinatorUpdateResult {
   completedTasks: VillageTask[];
   activeConstructionPlotIndex: number | null;
   activeEconomicConstructionSite: 'workshop' | 'storage_annex' | null;
+  activeTechConstructionSite: 'science_centre' | 'expand_science_centre' | 'space_facility' | null;
 }
 
 /**
@@ -233,6 +302,24 @@ export class VillageTaskCoordinator {
     return econTask.actionId === 'build_workshop' ? 'workshop' : 'storage_annex';
   }
 
+  getActiveTechConstructionSite():
+    | 'science_centre'
+    | 'expand_science_centre'
+    | 'space_facility'
+    | null {
+    const techTask = this.tasks.find(
+      (t) =>
+        (t.actionId === 'build_science_centre' ||
+          t.actionId === 'expand_science_centre' ||
+          t.actionId === 'build_space_facility') &&
+        (t.status === 'assigned' || t.status === 'in_progress')
+    );
+    if (!techTask) return null;
+    if (techTask.actionId === 'build_science_centre') return 'science_centre';
+    if (techTask.actionId === 'expand_science_centre') return 'expand_science_centre';
+    return 'space_facility';
+  }
+
   /**
    * Resolves the physical 3D work coordinates for a given action + village state.
    */
@@ -273,6 +360,30 @@ export class VillageTaskCoordinator {
       };
     }
 
+    if (actionId === 'build_science_centre' || actionId === 'expand_science_centre') {
+      return {
+        stationId: VILLAGE_SCIENCE_CENTRE_DEF.id,
+        x: VILLAGE_SCIENCE_CENTRE_DEF.x + VILLAGE_SCIENCE_CENTRE_DEF.width * 0.5 + 2.1,
+        z: VILLAGE_SCIENCE_CENTRE_DEF.z,
+      };
+    }
+
+    if (actionId === 'build_space_facility') {
+      return {
+        stationId: VILLAGE_SPACE_FACILITY_DEF.id,
+        x: VILLAGE_SPACE_FACILITY_DEF.x - (VILLAGE_SPACE_FACILITY_DEF.width * 0.5 + 2.1),
+        z: VILLAGE_SPACE_FACILITY_DEF.z,
+      };
+    }
+
+    if (actionId === 'advance_spaceship_stage') {
+      return {
+        stationId: VILLAGE_LAUNCH_PAD_DEF.id,
+        x: VILLAGE_LAUNCH_PAD_DEF.x,
+        z: VILLAGE_LAUNCH_PAD_DEF.z + 7.4,
+      };
+    }
+
     if (actionId === 'assign_guards') {
       const post = params.guardPost ?? 'standard';
       const stId =
@@ -282,7 +393,11 @@ export class VillageTaskCoordinator {
             ? 'south_gate_watch'
             : post === 'town_square'
               ? 'town_square'
-              : 'commander_post';
+              : post === 'research_centre'
+                ? 'science_centre'
+                : post === 'launch_site'
+                  ? 'launch_security_post'
+                  : 'commander_post';
       const st = VILLAGER_STATIONS[stId] ?? VILLAGER_STATIONS.commander_post;
       return { stationId: st.id, x: st.x, z: st.z };
     }
@@ -362,6 +477,32 @@ export class VillageTaskCoordinator {
     }
     if (options.actionId === 'build_storage_annex' && options.villageState.storageAnnexBuilt) {
       return { ok: false, summary: 'Warehouse Storage Annex is already constructed.' };
+    }
+    if (options.actionId === 'build_science_centre' && options.villageState.scienceCentreBuilt) {
+      return { ok: false, summary: 'Oakridge Science & Research Centre is already constructed.' };
+    }
+    if (options.actionId === 'expand_science_centre') {
+      if (!options.villageState.scienceCentreBuilt) {
+        return {
+          ok: false,
+          summary: 'Construct the Science & Research Centre first before expanding it.',
+        };
+      }
+      if (options.villageState.scienceCentreExpanded) {
+        return { ok: false, summary: 'Science & Research Centre is already expanded.' };
+      }
+    }
+    if (options.actionId === 'build_space_facility' && options.villageState.spaceFacilityBuilt) {
+      return { ok: false, summary: 'Oakridge Space Research Facility is already constructed.' };
+    }
+    if (
+      options.actionId === 'secure_research_centre' &&
+      options.villageState.researchSecurityActive
+    ) {
+      return { ok: false, summary: 'Science & Research Centre perimeter is already secured.' };
+    }
+    if (options.actionId === 'secure_launch_site' && options.villageState.launchSiteSecured) {
+      return { ok: false, summary: 'Spaceship Launch Site perimeter is already secured.' };
     }
 
     const params = options.params ?? {};
@@ -644,6 +785,7 @@ export class VillageTaskCoordinator {
       completedTasks,
       activeConstructionPlotIndex: this.getActiveConstructionPlotIndex(),
       activeEconomicConstructionSite: this.getActiveEconomicConstructionSite(),
+      activeTechConstructionSite: this.getActiveTechConstructionSite(),
     };
   }
 
@@ -729,6 +871,38 @@ export class VillageTaskCoordinator {
         this.resources.securityRating = clampResource(this.resources.securityRating + 10);
         return 'Guard Henrik and Guard Freya completed a perimeter security sweep—all gates reported clear.';
       }
+      case 'build_science_centre': {
+        this.resources.morale = clampResource(this.resources.morale + 10);
+        return 'Garrick and Doran completed the 3D Science & Research Centre on the Northern Plateau! Dr. Clara has taken up her laboratory station.';
+      }
+      case 'expand_science_centre': {
+        this.resources.morale = clampResource(this.resources.morale + 8);
+        return 'Science & Research Centre expanded with a new laboratory wing (+45% RP generation & higher RP capacity).';
+      }
+      case 'recruit_tech_staff': {
+        this.resources.morale = clampResource(this.resources.morale + 5);
+        return 'Oakridge Town Hall completed specialist onboarding—new technical staff are reporting for duty.';
+      }
+      case 'build_space_facility': {
+        this.resources.morale = clampResource(this.resources.morale + 12);
+        return 'Garrick and Doran completed the 3D Space Research Facility with aerospace hangar and telemetry dish!';
+      }
+      case 'approve_space_programme': {
+        this.resources.morale = clampResource(this.resources.morale + 10);
+        return 'Mayor Aldric formally inaugurated the World Owner-authorized Oakridge Space Programme!';
+      }
+      case 'advance_spaceship_stage': {
+        this.resources.morale = clampResource(this.resources.morale + 8);
+        return 'Oakridge engineers completed the approved spacecraft assembly stage on the Launch Pad!';
+      }
+      case 'secure_research_centre': {
+        this.resources.securityRating = clampResource(this.resources.securityRating + 10);
+        return 'Guard Henrik and Guard Freya deployed perimeter security pylons around the Science & Research Centre.';
+      }
+      case 'secure_launch_site': {
+        this.resources.securityRating = clampResource(this.resources.securityRating + 12);
+        return 'Guard Henrik and Guard Freya activated security floodlight towers and secured the Spaceship Launch Site perimeter.';
+      }
       default:
         return `${task.title} completed.`;
     }
@@ -805,6 +979,42 @@ export class VillageTaskCoordinator {
         });
         return;
       }
+    }
+
+    // 3b. Propose Oakridge Science & Research Centre when Workshop is built and resources allow
+    if (!villageState.scienceCentreBuilt && villageState.workshopBuilt && economy) {
+      const scCost = getConstructionCostForAction('build_science_centre');
+      if (scCost && economy.canAffordCost(scCost).ok) {
+        this.submitTask({
+          leader: 'mayor',
+          actionId: 'build_science_centre',
+          title: 'Build Science & Research Centre',
+          description: `Mayor Aldric proposes constructing the Science & Research Centre on the Northern Plateau to begin technological research. Cost: ${formatResourceCostBundle(scCost)}.`,
+          params: {},
+          villageState,
+          day,
+          time,
+          ownerApproved: false,
+        });
+        return;
+      }
+    }
+
+    // 3c. Commander Lyra proposes securing the Launch Site once the Space Research Facility is built
+    if (villageState.spaceFacilityBuilt && !villageState.launchSiteSecured) {
+      this.submitTask({
+        leader: 'commander',
+        actionId: 'secure_launch_site',
+        title: 'Secure Launch Site Perimeter',
+        description:
+          'Commander Lyra requests World Owner authorization to deploy perimeter security towers and guard patrols around the Northern Launch Pad.',
+        params: {},
+        villageState,
+        day,
+        time,
+        ownerApproved: false,
+      });
+      return;
     }
 
     // 4. Trade Event proposal if not yet held

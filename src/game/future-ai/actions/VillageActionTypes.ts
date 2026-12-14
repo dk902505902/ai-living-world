@@ -12,7 +12,16 @@ export type VillageOrderActionId =
   | 'prepare_trade_event'
   | 'assign_guards'
   | 'storm_defense_watch'
-  | 'security_response_sweep';
+  | 'security_response_sweep'
+  // Phase 8 & 9 Technology, Spaceport & Security Actions
+  | 'build_science_centre'
+  | 'expand_science_centre'
+  | 'recruit_tech_staff'
+  | 'build_space_facility'
+  | 'approve_space_programme'
+  | 'advance_spaceship_stage'
+  | 'secure_research_centre'
+  | 'secure_launch_site';
 
 export interface VillageOrderParams {
   /** Number of new houses requested (1..5 total expansion plots) */
@@ -23,6 +32,8 @@ export interface VillageOrderParams {
   guardPost?: VillageGuardPost;
   /** Enable/disable storm defense watch */
   stormWatchEnabled?: boolean;
+  /** Target spaceship construction stage (1..8) */
+  spaceshipStage?: number;
 }
 
 export interface PendingVillageOrder {

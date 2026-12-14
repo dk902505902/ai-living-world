@@ -11,6 +11,7 @@ import {
   VillageGuardPost,
 } from '../../world/regions/VillageMapData';
 import { VillageCivilizationSnapshot } from '../../future-civilization/VillageCivilizationTypes';
+import { TechSpaceSnapshot } from '../../technology/TechnologyTypes';
 import { LeadershipCharacterId } from '../types/LeadershipAITypes';
 import { PendingVillageOrder, VillageOrderAnalysis } from './VillageActionTypes';
 
@@ -54,6 +55,10 @@ export function formatGuardPostLabel(post: VillageGuardPost): string {
       return 'South Forest Gate';
     case 'town_square':
       return 'Oakridge Town Square';
+    case 'research_centre':
+      return 'Science & Research Centre';
+    case 'launch_site':
+      return 'Spaceship Launch Site';
     default:
       return 'Standard Village Patrol';
   }
@@ -268,15 +273,137 @@ export function analyzeWorldOwnerOrder(
       };
     }
 
+    // 6. Build or expand Science & Research Centre (Phase 8)
+    if (
+      /\b(build|construct|erect|open|establish|create|expand|upgrade)\b/.test(lower) &&
+      /\b(science|research|laboratory|lab|observatory)\b/.test(lower) &&
+      !/\b(space facility|space research|spaceport|rocket|spaceship)\b/.test(lower)
+    ) {
+      const wantsExpand = /\b(expand|upgrade|enlarge|wing)\b/.test(lower) && state.scienceCentreBuilt;
+      if (wantsExpand) {
+        if (state.scienceCentreExpanded) {
+          return {
+            proposal: null,
+            unsupportedNotice: 'Oakridge Science & Research Centre is already expanded.',
+          };
+        }
+        const cost = getConstructionCostForAction('expand_science_centre') ?? undefined;
+        const costLine = cost ? ` Cost: ${formatResourceCostBundle(cost)}.` : '';
+        return {
+          proposal: {
+            id: makeOrderId('expand_science_centre'),
+            characterId: 'mayor',
+            actionId: 'expand_science_centre',
+            title: 'Expand Science & Research Centre',
+            summary: `Add an expanded laboratory wing to boost Research Point generation (+45%) and RP cap.${costLine}`,
+            params: {},
+            originalRequest: text,
+            resourceCost: cost,
+          },
+          unsupportedNotice: null,
+        };
+      }
+      if (state.scienceCentreBuilt) {
+        return {
+          proposal: null,
+          unsupportedNotice:
+            'Oakridge Science & Research Centre is already constructed. You may ask to expand it or open the Research tab.',
+        };
+      }
+      const cost = getConstructionCostForAction('build_science_centre') ?? undefined;
+      const costLine = cost ? ` Cost: ${formatResourceCostBundle(cost)}.` : '';
+      return {
+        proposal: {
+          id: makeOrderId('build_science_centre'),
+          characterId: 'mayor',
+          actionId: 'build_science_centre',
+          title: 'Build Science & Research Centre',
+          summary: `Construct the 3D Science & Research Centre on the Northern Plateau and welcome Chief Scientist Dr. Clara.${costLine}`,
+          params: {},
+          originalRequest: text,
+          resourceCost: cost,
+        },
+        unsupportedNotice: null,
+      };
+    }
+
+    // 7. Recruit scientific / engineering specialist (Phase 8)
+    if (
+      /\b(recruit|hire|invite|appoint|add)\b/.test(lower) &&
+      /\b(scientist|scientists|researcher|engineer|inventor|technician|tech staff)\b/.test(lower)
+    ) {
+      return {
+        proposal: {
+          id: makeOrderId('recruit_tech_staff'),
+          characterId: 'mayor',
+          actionId: 'recruit_tech_staff',
+          title: 'Recruit Science & Engineering Specialist',
+          summary:
+            'Approve recruiting the next available specialist (Researcher, Engineer, Inventor, or Technician) to accelerate research and spacecraft assembly.',
+          params: {},
+          originalRequest: text,
+        },
+        unsupportedNotice: null,
+      };
+    }
+
+    // 8. Build Space Research Facility (Phase 9)
+    if (
+      /\b(build|construct|erect|open|establish|create)\b/.test(lower) &&
+      /\b(space facility|space research|aerospace|spaceport|hangar)\b/.test(lower)
+    ) {
+      if (state.spaceFacilityBuilt) {
+        return {
+          proposal: null,
+          unsupportedNotice: 'Oakridge Space Research Facility is already constructed.',
+        };
+      }
+      const cost = getConstructionCostForAction('build_space_facility') ?? undefined;
+      const costLine = cost ? ` Cost: ${formatResourceCostBundle(cost)}.` : '';
+      return {
+        proposal: {
+          id: makeOrderId('build_space_facility'),
+          characterId: 'mayor',
+          actionId: 'build_space_facility',
+          title: 'Build Space Research Facility',
+          summary: `Construct the 3D Space Research Facility (hangar & telemetry dish) on the Northern Aerospace Plateau.${costLine}`,
+          params: {},
+          originalRequest: text,
+          resourceCost: cost,
+        },
+        unsupportedNotice: null,
+      };
+    }
+
+    // 9. Approve Oakridge Space Programme (Phase 9)
+    if (
+      /\b(approve|authorize|start|begin|launch|open)\b/.test(lower) &&
+      /\b(space programme|space program|spaceship programme|spaceship program)\b/.test(lower)
+    ) {
+      return {
+        proposal: {
+          id: makeOrderId('approve_space_programme'),
+          characterId: 'mayor',
+          actionId: 'approve_space_programme',
+          title: 'Authorize Oakridge Space Programme',
+          summary:
+            'Grant formal World Owner authorization to begin modular 8-stage spacecraft construction at the Northern Launch Site.',
+          params: {},
+          originalRequest: text,
+        },
+        unsupportedNotice: null,
+      };
+    }
+
     // Cross-role guard directive sent to Mayor
     if (
-      /\b(assign|station|send|deploy|post|move)\b/.test(lower) &&
-      /\b(guard|guards|garrison|patrol)\b/.test(lower)
+      /\b(assign|station|send|deploy|post|move|secure)\b/.test(lower) &&
+      /\b(guard|guards|garrison|patrol|launch site|launch pad|perimeter)\b/.test(lower)
     ) {
       return {
         proposal: null,
         unsupportedNotice:
-          'Guard deployment is handled directly by Commander Lyra at Commander Headquarters.',
+          'Guard deployment and Research Centre / Launch Site perimeter security are handled directly by Commander Lyra at Commander Headquarters.',
       };
     }
   }
@@ -291,7 +418,11 @@ export function analyzeWorldOwnerOrder(
       )
     ) {
       let guardPost: VillageGuardPost | null = null;
-      if (/\b(north|northern)\b/.test(lower)) {
+      if (/\b(research|science|lab|laboratory)\b/.test(lower)) {
+        guardPost = 'research_centre';
+      } else if (/\b(launch|spaceport|pad|spaceship|rocket)\b/.test(lower)) {
+        guardPost = 'launch_site';
+      } else if (/\b(north|northern)\b/.test(lower)) {
         guardPost = 'north_gate';
       } else if (/\b(south|southern|forest gate)\b/.test(lower)) {
         guardPost = 'south_gate';
@@ -316,6 +447,58 @@ export function analyzeWorldOwnerOrder(
           unsupportedNotice: null,
         };
       }
+    }
+
+    // 1b. Secure Science & Research Centre (Phase 8)
+    if (
+      /\b(secure|protect|guard|defend|fortify|watch)\b/.test(lower) &&
+      /\b(science|research|lab|laboratory|centre|center)\b/.test(lower)
+    ) {
+      if (state.researchSecurityActive) {
+        return {
+          proposal: null,
+          unsupportedNotice: 'The Science & Research Centre perimeter is already secured.',
+        };
+      }
+      return {
+        proposal: {
+          id: makeOrderId('secure_research_centre'),
+          characterId: 'commander',
+          actionId: 'secure_research_centre',
+          title: 'Secure Science & Research Centre',
+          summary:
+            'Deploy perimeter security pylons and assign Guard Henrik & Guard Freya to protect the Science & Research Centre.',
+          params: {},
+          originalRequest: text,
+        },
+        unsupportedNotice: null,
+      };
+    }
+
+    // 1c. Secure Spaceship Launch Site Perimeter (Phase 9)
+    if (
+      /\b(secure|protect|guard|defend|fortify|lock|watch)\b/.test(lower) &&
+      /\b(launch|spaceport|pad|spaceship|rocket)\b/.test(lower)
+    ) {
+      if (state.launchSiteSecured) {
+        return {
+          proposal: null,
+          unsupportedNotice: 'The Spaceship Launch Site perimeter is already secured.',
+        };
+      }
+      return {
+        proposal: {
+          id: makeOrderId('secure_launch_site'),
+          characterId: 'commander',
+          actionId: 'secure_launch_site',
+          title: 'Secure Launch Site Perimeter',
+          summary:
+            'Activate Launch Site security floodlight towers and post guards around the Northern Launch Plateau.',
+          params: {},
+          originalRequest: text,
+        },
+        unsupportedNotice: null,
+      };
     }
 
     // 2. Protect village during storms / raise or stand down Storm Watch
@@ -387,12 +570,12 @@ export function analyzeWorldOwnerOrder(
     // Cross-role civic construction sent to Commander
     if (
       /\b(build|construct)\b/.test(lower) &&
-      /\b(house|houses|cottage|market|marketplace|workshop|warehouse|storage)\b/.test(lower)
+      /\b(house|houses|cottage|market|marketplace|workshop|warehouse|storage|science|research|space facility|spaceship)\b/.test(lower)
     ) {
       return {
         proposal: null,
         unsupportedNotice:
-          'Village construction, workshops, storage annexes, and marketplace upgrades are administered by Mayor Aldric at Town Hall.',
+          'Village construction, workshops, Science Centre, Space Facility, and civic upgrades are administered by Mayor Aldric at Town Hall.',
       };
     }
   }
@@ -410,8 +593,8 @@ export function analyzeWorldOwnerOrder(
       proposal: null,
       unsupportedNotice:
         characterId === 'mayor'
-          ? 'Unsupported civic action in this phase. Mayor Aldric can currently coordinate: building up to 5 new cottages, building the Craft Workshop, building the Warehouse Storage Annex, upgrading the marketplace, boosting food harvest, preparing a trade event, and gathering villagers in Town Square.'
-          : 'Unsupported defense action in this phase. Commander Lyra can currently coordinate: assigning guards to North Gate, South Gate, Town Square, or Standard Patrol, conducting a perimeter security sweep, and toggling Storm Defense Watch.',
+          ? 'Unsupported civic action in this phase. Mayor Aldric can currently coordinate: building cottages, Craft Workshop, Storage Annex, Science & Research Centre, Space Research Facility, recruiting tech staff, authorizing the Space Programme, marketplace upgrades, harvests, trade fairs, and gatherings.'
+          : 'Unsupported defense action in this phase. Commander Lyra can currently coordinate: assigning guards (North/South Gate, Town Square, Research Centre, Launch Site, Standard), securing the Research Centre and Launch Site perimeter, perimeter sweeps, and Storm Defense Watch.',
     };
   }
 
@@ -425,7 +608,8 @@ export function analyzeWorldOwnerOrder(
 export function buildVillageActionsStateLine(
   state?: VillageDynamicState,
   civ?: VillageCivilizationSnapshot,
-  economy?: EconomySnapshot
+  economy?: EconomySnapshot,
+  techSpace?: TechSpaceSnapshot
 ): string {
   const s = state ?? DEFAULT_VILLAGE_DYNAMIC_STATE;
   const maxHouses = VILLAGE_EXPANSION_PLOTS.length;
@@ -526,6 +710,48 @@ export function buildVillageActionsStateLine(
         .join(', ');
       parts.push(`Recently Completed Village Tasks: ${doneText}.`);
     }
+  }
+
+  if (techSpace) {
+    parts.push(
+      `LIVE TECHNOLOGY & SPACE PROGRAMME (AUTHORITATIVE): Science Centre: ${
+        techSpace.scienceCentreBuilt
+          ? techSpace.scienceCentreExpanded
+            ? 'Built & Expanded'
+            : 'Built'
+          : 'Not Built'
+      }; Space Research Facility: ${
+        techSpace.spaceFacilityBuilt ? 'Built' : 'Not Built'
+      }; Space Programme Authorized: ${
+        techSpace.spaceProgrammeApproved ? 'Yes' : 'No'
+      }; Research Security: ${
+        techSpace.researchSecurityActive ? 'Active' : 'Unsecured'
+      }; Launch Site Perimeter Security: ${
+        techSpace.launchSiteSecured ? 'Secured' : 'Unsecured'
+      }.`
+    );
+    parts.push(
+      `Research Progress: ${techSpace.researchPoints}/${techSpace.researchPointsCap} RP (+${techSpace.rpRatePerMin} RP/min from ${techSpace.activeScientistsWorking} actively working scientists out of ${techSpace.totalTechStaff}/5 recruited specialists); Unlocked Technologies: ${techSpace.unlockedTechIds.length}/${techSpace.totalTechCount}${
+        techSpace.activeResearch
+          ? `; Currently researching ${techSpace.activeResearch.techId} (${Math.round(
+              techSpace.activeResearch.progress * 100
+            )}%)`
+          : '; No active research'
+      }.`
+    );
+    parts.push(
+      `Spaceship Construction: Stage ${techSpace.spaceshipStage}/8${
+        techSpace.activeStageBuild
+          ? ` (Building ${techSpace.activeStageBuild.name}: ${Math.round(
+              techSpace.activeStageBuild.progress * 100
+            )}%, ${techSpace.activeStageBuild.workersOnSite} engineers on pad)`
+          : ''
+      }; Final Launch Inspection: ${techSpace.inspection.passedCount}/${techSpace.inspection.totalChecks} passed${
+        techSpace.inspection.readyForLaunch
+          ? ' (READY FOR LAUNCH)'
+          : ` (Blockers: ${techSpace.inspection.blockingReasons.slice(0, 2).join('; ')})`
+      }; Launch Phase: ${techSpace.launchPhase}.`
+    );
   }
 
   return parts.join('\n');

@@ -1,7 +1,13 @@
 import { WorldBounds } from '../../physics/CollisionSystem';
 import { InteractableDef } from '../DungeonMapData';
 
-export type VillageGuardPost = 'standard' | 'north_gate' | 'south_gate' | 'town_square';
+export type VillageGuardPost =
+  | 'standard'
+  | 'north_gate'
+  | 'south_gate'
+  | 'town_square'
+  | 'research_centre'
+  | 'launch_site';
 
 export interface VillageDynamicState {
   builtHouses: number;
@@ -10,6 +16,12 @@ export interface VillageDynamicState {
   storageAnnexBuilt: boolean;
   guardPost: VillageGuardPost;
   stormWatchActive: boolean;
+  scienceCentreBuilt?: boolean;
+  scienceCentreExpanded?: boolean;
+  spaceFacilityBuilt?: boolean;
+  researchSecurityActive?: boolean;
+  launchSiteSecured?: boolean;
+  spaceshipStage?: number;
 }
 
 export const DEFAULT_VILLAGE_DYNAMIC_STATE: VillageDynamicState = {
@@ -19,6 +31,12 @@ export const DEFAULT_VILLAGE_DYNAMIC_STATE: VillageDynamicState = {
   storageAnnexBuilt: false,
   guardPost: 'standard',
   stormWatchActive: false,
+  scienceCentreBuilt: false,
+  scienceCentreExpanded: false,
+  spaceFacilityBuilt: false,
+  researchSecurityActive: false,
+  launchSiteSecured: false,
+  spaceshipStage: 0,
 };
 
 export interface VillageLandmarkInfo {
@@ -36,7 +54,9 @@ export interface VillageLandmarkInfo {
     | 'blacksmith'
     | 'warehouse'
     | 'gate'
-    | 'gathering';
+    | 'gathering'
+    | 'science'
+    | 'spaceport';
 }
 
 export interface VillageBuildingDef {
@@ -74,14 +94,14 @@ export const VILLAGE_SOUTH_GATE = {
 export const VILLAGE_WORLD_BOUNDS: WorldBounds = {
   minX: -44,
   maxX: 44,
-  minZ: -38,
+  minZ: -78,
   maxZ: 43.6,
 };
 
 export const VILLAGE_CAMERA_BOUNDS = {
   minX: -39,
   maxX: 39,
-  minZ: -33,
+  minZ: -74,
   maxZ: 39,
 };
 
@@ -161,11 +181,38 @@ export const VILLAGE_LANDMARKS: VillageLandmarkInfo[] = [
   {
     id: 'north_gate',
     name: 'North Watch Gate',
-    subtitle: 'Northern Perimeter Watchtower',
+    subtitle: 'Gateway to the Northern Science & Aerospace Plateau',
     x: 0,
     z: -35,
     radius: 8.5,
     kind: 'gate',
+  },
+  {
+    id: 'science_centre',
+    name: 'Science & Research Centre',
+    subtitle: 'Oakridge Laboratories & Discovery Observatory',
+    x: -16.5,
+    z: -47.0,
+    radius: 11.5,
+    kind: 'science',
+  },
+  {
+    id: 'space_facility',
+    name: 'Space Research Facility',
+    subtitle: 'Aerospace Design Bay & Advanced Manufacturing Hangar',
+    x: 16.5,
+    z: -47.0,
+    radius: 11.5,
+    kind: 'science',
+  },
+  {
+    id: 'launch_site',
+    name: 'Oakridge Spaceship Launch Site',
+    subtitle: '8-Stage Spacecraft Construction & Orbital Launch Pad',
+    x: 0,
+    z: -65.5,
+    radius: 15.0,
+    kind: 'spaceport',
   },
 ];
 
@@ -430,6 +477,41 @@ export const VILLAGE_STORAGE_ANNEX_DEF: VillageBuildingDef = {
   wallTint: 0xe8dec9,
 };
 
+/**
+ * Phase 8 & 9 Northern Science & Aerospace Plateau structures (north of North Watch Gate).
+ */
+export const VILLAGE_SCIENCE_CENTRE_DEF = {
+  id: 'bldg_science_centre',
+  name: 'Oakridge Science & Research Centre',
+  x: -16.5,
+  z: -47.0,
+  width: 11.4,
+  depth: 9.2,
+  entryX: -9.4,
+  entryZ: -47.0,
+};
+
+export const VILLAGE_SPACE_FACILITY_DEF = {
+  id: 'bldg_space_facility',
+  name: 'Oakridge Space Research Facility',
+  x: 16.5,
+  z: -47.0,
+  width: 11.8,
+  depth: 9.4,
+  entryX: 9.4,
+  entryZ: -47.0,
+};
+
+export const VILLAGE_LAUNCH_PAD_DEF = {
+  id: 'bldg_launch_pad',
+  name: 'Oakridge Spaceship Launch Site',
+  x: 0,
+  z: -65.5,
+  radius: 8.8,
+  consoleX: 0,
+  consoleZ: -54.0,
+};
+
 export const VILLAGE_INTERACTABLES: InteractableDef[] = [
   {
     id: 'village_south_gate',
@@ -486,6 +568,48 @@ export const VILLAGE_INTERACTABLES: InteractableDef[] = [
     interactRange: 3.4,
     isRelic: false,
   },
+  {
+    id: 'village_science_console',
+    type: 'pedestal',
+    title: 'Science & Research Terminal',
+    actionLabel: 'Open Research',
+    discoveredText:
+      'Inspect Oakridge’s 5-domain Technology Tree, Research Point generation, and active scientific projects.',
+    x: -9.2,
+    z: -45.2,
+    rotationY: Math.PI / 2,
+    radius: 0.55,
+    interactRange: 3.5,
+    isRelic: false,
+  },
+  {
+    id: 'village_space_console',
+    type: 'pedestal',
+    title: 'Space Research & Manufacturing Console',
+    actionLabel: 'Manufacture',
+    discoveredText:
+      'Manage advanced component manufacturing and coordinate aerospace engineering.',
+    x: 9.2,
+    z: -45.2,
+    rotationY: -Math.PI / 2,
+    radius: 0.55,
+    interactRange: 3.5,
+    isRelic: false,
+  },
+  {
+    id: 'village_launch_console',
+    type: 'pedestal',
+    title: 'Spaceship Launch Control Console',
+    actionLabel: 'Spaceport',
+    discoveredText:
+      'Oversee 8-stage spaceship assembly, run the Final Launch Inspection, and authorize orbital launch.',
+    x: 0,
+    z: -54.0,
+    rotationY: 0,
+    radius: 0.65,
+    interactRange: 3.8,
+    isRelic: false,
+  },
 ];
 
 export const VILLAGER_STATIONS: Record<string, VillagerStation> = {
@@ -504,6 +628,10 @@ export const VILLAGER_STATIONS: Record<string, VillagerStation> = {
   farm_plot: { id: 'farm_plot', label: 'Village Garden', x: -12.0, z: 26.5, facingYaw: 0.5 },
   builder_yard: { id: 'builder_yard', label: 'Timber Yard', x: 13.5, z: -18.5, facingYaw: -0.7 },
   warehouse: { id: 'warehouse', label: 'Village Warehouse', x: 17.8, z: 9.2, facingYaw: Math.PI / 2 },
+  science_centre: { id: 'science_centre', label: 'Science & Research Centre', x: -8.0, z: -47.2, facingYaw: -Math.PI / 2 },
+  space_facility: { id: 'space_facility', label: 'Space Research Facility', x: 8.0, z: -47.2, facingYaw: Math.PI / 2 },
+  launch_pad: { id: 'launch_pad', label: 'Spaceship Launch Site', x: -5.2, z: -57.2, facingYaw: Math.PI },
+  launch_security_post: { id: 'launch_security_post', label: 'Launch Site Security', x: 7.4, z: -56.5, facingYaw: 0 },
 };
 
 /**

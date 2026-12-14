@@ -40,7 +40,10 @@ const FOREST_LAYOUT_SUMMARY =
   'Forest layout: Ancient Vault Entrance (south, returning to dungeon), Whispering Crossroads (center-south), Timber Stream Bridge (center), Elder Tree Hollow (west), Sunlit Wayshrine (east), Starlight Ruin Arch (north), and Oakridge Village Road Gate (far north, leading to Oakridge Village).';
 
 const VILLAGE_LAYOUT_SUMMARY =
-  'Oakridge Village layout: South Forest Gate (south, returning to Whispering Forest), Oakridge Town Square (center fountain), Mayor\'s Town Hall (north, Mayor Aldric), Commander Headquarters (east, Commander Lyra), Oakridge Village Warehouse (east-central resource depot), Oakridge Marketplace (west), Ironhearth Blacksmith (southwest), East Gathering Hearth (southeast), North Watch Gate (far north).';
+  'Oakridge Village layout: South Forest Gate (south, returning to Whispering Forest), Oakridge Town Square (center fountain), Mayor\'s Town Hall (north, Mayor Aldric), Commander Headquarters (east, Commander Lyra), Oakridge Village Warehouse (east-central resource depot), Oakridge Marketplace (west), Ironhearth Blacksmith (southwest), North Watch Gate, and beyond it the Northern Science & Aerospace Plateau (Science & Research Centre northwest, Space Research Facility northeast, Spaceship Construction & Launch Site far north).';
+
+const SPACE_LAYOUT_SUMMARY =
+  'Space layout: Low Planetary Orbit above Oakridge Prime inside the constructed Oakridge Explorer spacecraft, with a visible home planet, moon, starfield, and return-to-village option.';
 
 function resolveDiscoveredRelicTitles(entries: string[]): string[] {
   const seen = new Set<string>();
@@ -69,7 +72,14 @@ export function extractGroundedGameContext(hud: EngineHudSnapshot): GroundedGame
   let villageSummaryText: string | null = null;
   if (hud.villageSummary) {
     const rc = hud.villageSummary.roleCounts;
-    villageSummaryText = `Oakridge Population: ${hud.villageSummary.activeVillagers} active villagers (${rc.farmer} farmers, ${rc.merchant} merchants, ${rc.blacksmith} blacksmith, ${rc.guard} guards, ${rc.builder} builder, ${rc.villager} ordinary villagers). Mayor Aldric at ${hud.villageSummary.mayorLocation}; Commander Lyra at ${hud.villageSummary.commanderLocation}. Current activity: ${hud.villageSummary.recentActivity}.`;
+    const techCount =
+      (rc.scientist ?? 0) +
+      (rc.researcher ?? 0) +
+      (rc.engineer ?? 0) +
+      (rc.inventor ?? 0) +
+      (rc.technician ?? 0);
+    const techSuffix = techCount > 0 ? `, ${techCount} scientific/aerospace specialists` : '';
+    villageSummaryText = `Oakridge Population: ${hud.villageSummary.activeVillagers} active citizens (${rc.farmer} farmers, ${rc.merchant} merchants, ${rc.blacksmith} blacksmith, ${rc.guard} guards, ${rc.builder} builder, ${rc.villager} ordinary villagers${techSuffix}). Mayor Aldric at ${hud.villageSummary.mayorLocation}; Commander Lyra at ${hud.villageSummary.commanderLocation}. Current activity: ${hud.villageSummary.recentActivity}.`;
   }
 
   return {
@@ -129,26 +139,36 @@ export function buildCompactGameContextText(hud: EngineHudSnapshot): string {
       : 'Nearby landmarks: None listed';
 
   const regionConnectionLine =
-    ctx.regionId === 'village'
-      ? 'Connected road: South Forest Gate leads back to Whispering Forest.'
-      : ctx.regionId === 'forest'
-        ? 'Connected gates: South leads back to the Ancient Dungeon; far north leads through the Village Road Gate into Oakridge Village.'
-        : `Dungeon exit door (north wall of Sanctum of Awakening): ${
-            ctx.dungeonExitOpen
-              ? 'Open (leads outside to Whispering Forest, and beyond it north to Oakridge Village)'
-              : 'Closed (can be opened from the Sanctum)'
-          }`;
+    ctx.regionId === 'space'
+      ? 'Orbital status: Low Orbit above Oakridge Prime. The World Owner may return to Oakridge Village Launch Site at any time.'
+      : ctx.regionId === 'village'
+        ? 'Connected roads: South Forest Gate leads back to Whispering Forest; North Watch Gate leads to the Science & Aerospace Launch Plateau.'
+        : ctx.regionId === 'forest'
+          ? 'Connected gates: South leads back to the Ancient Dungeon; far north leads through the Village Road Gate into Oakridge Village.'
+          : `Dungeon exit door (north wall of Sanctum of Awakening): ${
+              ctx.dungeonExitOpen
+                ? 'Open (leads outside to Whispering Forest, and beyond it north to Oakridge Village)'
+                : 'Closed (can be opened from the Sanctum)'
+            }`;
 
   const layoutSummary =
-    ctx.regionId === 'village'
-      ? VILLAGE_LAYOUT_SUMMARY
-      : ctx.regionId === 'forest'
-        ? FOREST_LAYOUT_SUMMARY
-        : DUNGEON_LAYOUT_SUMMARY;
+    ctx.regionId === 'space'
+      ? SPACE_LAYOUT_SUMMARY
+      : ctx.regionId === 'village'
+        ? VILLAGE_LAYOUT_SUMMARY
+        : ctx.regionId === 'forest'
+          ? FOREST_LAYOUT_SUMMARY
+          : DUNGEON_LAYOUT_SUMMARY;
 
   const lines = [
     'LIVE WORLD STATE (AUTHORITATIVE — TRUST THIS OVER EARLIER CHAT MESSAGES):',
-    `Current Region: ${ctx.regionName} (${ctx.isOutdoor ? 'Outdoors' : 'Underground Dungeon'})`,
+    `Current Region: ${ctx.regionName} (${
+      ctx.regionId === 'space'
+        ? 'Planetary Orbit'
+        : ctx.isOutdoor
+          ? 'Outdoors'
+          : 'Underground Dungeon'
+    })`,
     `Current Room / Area: ${ctx.locationName} — ${ctx.locationSubtitle}`,
     `World Clock: Day ${ctx.worldDay}, ${ctx.worldTime} (${ctx.timePhase})`,
     `Current Weather: ${ctx.weatherLabel} (${ctx.weatherDescription}, intensity ${Math.round(ctx.weatherIntensity * 100)}%)`,
@@ -163,9 +183,14 @@ export function buildCompactGameContextText(hud: EngineHudSnapshot): string {
   if (ctx.villageSummaryText) {
     lines.push(ctx.villageSummaryText);
   }
-  if (hud.villageState || hud.villageCivilization || hud.villageEconomy) {
+  if (hud.villageState || hud.villageCivilization || hud.villageEconomy || hud.techSpace) {
     lines.push(
-      buildVillageActionsStateLine(hud.villageState, hud.villageCivilization, hud.villageEconomy)
+      buildVillageActionsStateLine(
+        hud.villageState,
+        hud.villageCivilization,
+        hud.villageEconomy,
+        hud.techSpace
+      )
     );
   }
 

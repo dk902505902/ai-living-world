@@ -29,7 +29,15 @@ import { DummyVillagerSystem, VillagePopulationSummary } from '../../npc/DummyVi
 import { MayorCharacter } from '../../npc/MayorCharacter';
 import { RegionCollisionSet } from '../../physics/CollisionSystem';
 import { GRAPHICS_PRESETS, GraphicsQuality } from '../../rendering/GraphicsConfig';
+import { TechnologyAndSpaceEngine } from '../../technology/TechnologyAndSpaceEngine';
+import {
+  SavedTechSpaceState,
+  TechId,
+  TechSpaceActionResult,
+  TechSpaceSnapshot,
+} from '../../technology/TechnologyTypes';
 import { AnimatedPropRef, InteractableSceneObject } from '../DungeonBuilder';
+import { SpaceportBuilder } from '../environment/SpaceportBuilder';
 import { BuiltVillageResult, VillageBuilder } from '../environment/VillageBuilder';
 import {
   OutdoorRegionAtmosphereHooks,
@@ -46,6 +54,12 @@ import {
   VILLAGE_WORLD_BOUNDS,
   VillageDynamicState,
 } from './VillageMapData';
+
+export interface TechSpaceEventNotice {
+  kind: 'research' | 'manufacture' | 'spaceship' | 'orbit';
+  title: string;
+  body: string;
+}
 
 /**
  * Connected outdoor settlement region: Oakridge Village.
@@ -73,6 +87,8 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
   readonly villagers: DummyVillagerSystem;
   readonly coordinator = new VillageTaskCoordinator();
   readonly economy = new VillageEconomyEngine();
+  readonly techSpace = new TechnologyAndSpaceEngine();
+  readonly spaceport: SpaceportBuilder;
 
   private readonly built: BuiltVillageResult;
   private nightFactor = 0;
@@ -82,6 +98,7 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
   private weatherType: WeatherType = 'sunny';
   private dynamicState: VillageDynamicState = { ...DEFAULT_VILLAGE_DYNAMIC_STATE };
   private onTaskCompletedCallback: ((task: VillageTask) => void) | null = null;
+  private onTechSpaceEventCallback: ((event: TechSpaceEventNotice) => void) | null = null;
 
   constructor(
     materials: MaterialLibrary,
@@ -123,6 +140,10 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
     this.built = builder.build(initialQuality, isSoftwareGl);
     this.root.add(this.built.root);
 
+    // 2b. Phase 8 + Phase 9 Northern Science & Aerospace Plateau (Science Centre, Space Facility, 8-Stage Spaceship Launch Pad)
+    this.spaceport = new SpaceportBuilder(tracker);
+    this.root.add(this.spaceport.root);
+
     // 3. Key Leadership NPCs + Autonomous Living Villager Population
     this.mayor = new MayorCharacter(tracker);
     this.commander = new CommanderCharacter(tracker);
@@ -137,12 +158,17 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       ...this.villagers.interactables
     );
 
+    this.syncTechSpaceVisualsAndStaff();
     this.applyQuality(initialQuality, isSoftwareGl);
     this.root.visible = false;
   }
 
   setOnTaskCompleted(cb: ((task: VillageTask) => void) | null): void {
     this.onTaskCompletedCallback = cb;
+  }
+
+  setOnTechSpaceEvent(cb: ((event: TechSpaceEventNotice) => void) | null): void {
+    this.onTechSpaceEventCallback = cb;
   }
 
   setWorldEnvironmentState(
@@ -159,8 +185,13 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
 
   getCollisionSet(): RegionCollisionSet {
     return {
-      boxes: this.built.getActiveBoxes(),
-      circles: [...this.built.circles, this.mayor.collider, this.commander.collider],
+      boxes: [...this.built.getActiveBoxes(), ...this.spaceport.getActiveBoxes()],
+      circles: [
+        ...this.built.circles,
+        ...this.spaceport.getStaticCircles(),
+        this.mayor.collider,
+        this.commander.collider,
+      ],
       bounds: VILLAGE_WORLD_BOUNDS,
     };
   }
@@ -178,6 +209,15 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       storageAnnexBuilt: Boolean(next.storageAnnexBuilt),
       guardPost: next.guardPost ?? 'standard',
       stormWatchActive: Boolean(next.stormWatchActive),
+      scienceCentreBuilt: Boolean(next.scienceCentreBuilt || this.techSpace.isScienceCentreBuilt()),
+      scienceCentreExpanded: Boolean(
+        next.scienceCentreExpanded || this.techSpace.isScienceCentreExpanded()
+      ),
+      spaceFacilityBuilt: Boolean(next.spaceFacilityBuilt || this.techSpace.isSpaceFacilityBuilt()),
+      researchSecurityActive: Boolean(
+        next.researchSecurityActive || this.techSpace.isResearchSecurityActive()
+      ),
+      launchSiteSecured: Boolean(next.launchSiteSecured || this.techSpace.isLaunchSiteSecured()),
     };
 
     if (this.dynamicState.workshopBuilt) {
@@ -185,6 +225,21 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
     }
     if (this.dynamicState.storageAnnexBuilt) {
       this.economy.applyStorageAnnexUpgrade();
+    }
+    if (this.dynamicState.scienceCentreBuilt && !this.techSpace.isScienceCentreBuilt()) {
+      this.techSpace.markScienceCentreBuilt(this.dayCount, this.formattedTime);
+    }
+    if (this.dynamicState.scienceCentreExpanded && !this.techSpace.isScienceCentreExpanded()) {
+      this.techSpace.markScienceCentreExpanded(this.dayCount, this.formattedTime);
+    }
+    if (this.dynamicState.spaceFacilityBuilt && !this.techSpace.isSpaceFacilityBuilt()) {
+      this.techSpace.markSpaceFacilityBuilt(this.dayCount, this.formattedTime);
+    }
+    if (this.dynamicState.researchSecurityActive && !this.techSpace.isResearchSecurityActive()) {
+      this.techSpace.setResearchSecurityActive(true, this.dayCount, this.formattedTime);
+    }
+    if (this.dynamicState.launchSiteSecured && !this.techSpace.isLaunchSiteSecured()) {
+      this.techSpace.setLaunchSiteSecured(true, this.dayCount, this.formattedTime);
     }
 
     this.built.setBuiltHouseCount(this.dynamicState.builtHouses);
@@ -198,6 +253,25 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
     this.built.setTradeEventActive(this.coordinator.isTradeEventActive());
     this.villagers.setGuardPost(this.dynamicState.guardPost);
     this.villagers.setStormWatch(this.dynamicState.stormWatchActive);
+    this.syncTechSpaceVisualsAndStaff();
+  }
+
+  private syncTechSpaceVisualsAndStaff(): void {
+    const snap = this.techSpace.getSnapshot();
+    this.spaceport.applyState({
+      scienceCentreBuilt: snap.scienceCentreBuilt,
+      scienceCentreExpanded: snap.scienceCentreExpanded,
+      spaceFacilityBuilt: snap.spaceFacilityBuilt,
+      researchSecurityActive: snap.researchSecurityActive,
+      launchSiteSecured: snap.launchSiteSecured,
+      spaceshipStage: snap.spaceshipStage,
+      activeConstructionSite: this.coordinator.getActiveTechConstructionSite(),
+    });
+    this.villagers.setTechSpaceContext({
+      recruitedTechStaffIds: snap.recruitedTechStaffIds,
+      spaceFacilityBuilt: snap.spaceFacilityBuilt,
+      activeSpaceshipStageBuild: Boolean(snap.activeStageBuild),
+    });
   }
 
   /**
@@ -274,8 +348,124 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       }
       this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
       this.built.setEconomicConstructionSite(this.coordinator.getActiveEconomicConstructionSite());
+      this.syncTechSpaceVisualsAndStaff();
     }
     return { ok: res.ok, summary: res.summary };
+  }
+
+  // --- Phase 8 + Phase 9 Technology & Space Programme Controls (World Owner Authority) ---
+
+  startTechResearch(techId: TechId): TechSpaceActionResult {
+    const res = this.techSpace.startResearch(
+      techId,
+      this.economy,
+      this.dayCount,
+      this.formattedTime,
+      true
+    );
+    if (res.ok) {
+      this.mayor.showSpeechBubble('Research directive approved!', 4.2);
+      this.syncTechSpaceVisualsAndStaff();
+    }
+    return res;
+  }
+
+  startManufacturingJob(recipeId: string): TechSpaceActionResult {
+    const res = this.techSpace.startManufacturing(
+      recipeId,
+      this.economy,
+      this.dayCount,
+      this.formattedTime,
+      true
+    );
+    if (res.ok) {
+      this.syncTechSpaceVisualsAndStaff();
+    }
+    return res;
+  }
+
+  recruitTechSpecialist(): TechSpaceActionResult {
+    const res = this.techSpace.recruitNextTechStaff(
+      this.economy,
+      this.dayCount,
+      this.formattedTime,
+      true
+    );
+    if (res.ok) {
+      this.mayor.showSpeechBubble('Welcome to Oakridge Science Staff!', 4.5);
+      this.syncTechSpaceVisualsAndStaff();
+    }
+    return res;
+  }
+
+  approveSpaceProgramme(): TechSpaceActionResult {
+    const res = this.techSpace.approveSpaceProgramme(this.dayCount, this.formattedTime, true);
+    if (res.ok) {
+      this.mayor.showSpeechBubble('Oakridge Space Programme authorized!', 5.0);
+      this.syncTechSpaceVisualsAndStaff();
+    }
+    return res;
+  }
+
+  approveNextSpaceshipStage(): TechSpaceActionResult {
+    const res = this.techSpace.approveNextSpaceshipStage(
+      this.economy,
+      this.dayCount,
+      this.formattedTime,
+      true
+    );
+    if (res.ok) {
+      this.mayor.showSpeechBubble('Spaceship assembly crew dispatched!', 5.0);
+      this.syncTechSpaceVisualsAndStaff();
+    }
+    return res;
+  }
+
+  authorizeSpaceLaunch(): TechSpaceActionResult {
+    const res = this.techSpace.authorizeLaunch(this.dayCount, this.formattedTime, true);
+    if (res.ok) {
+      this.mayor.showSpeechBubble('Launch authorized! Clear the pad!', 6.0);
+      this.commander.showSpeechBubble('Launch perimeter locked—all clear!', 6.0);
+      this.syncTechSpaceVisualsAndStaff();
+    }
+    return res;
+  }
+
+  resetLaunchPadAfterReturn(): void {
+    this.techSpace.resetLaunchToPad();
+    this.syncTechSpaceVisualsAndStaff();
+  }
+
+  getTechSpaceSnapshot(): TechSpaceSnapshot {
+    return this.techSpace.getSnapshot();
+  }
+
+  exportTechSpaceState(): SavedTechSpaceState {
+    return this.techSpace.exportState();
+  }
+
+  restoreTechSpaceState(saved: SavedTechSpaceState | undefined): void {
+    if (!saved) return;
+    this.techSpace.restoreState(saved);
+    this.dynamicState = {
+      ...this.dynamicState,
+      scienceCentreBuilt: Boolean(
+        this.dynamicState.scienceCentreBuilt || this.techSpace.isScienceCentreBuilt()
+      ),
+      scienceCentreExpanded: Boolean(
+        this.dynamicState.scienceCentreExpanded || this.techSpace.isScienceCentreExpanded()
+      ),
+      spaceFacilityBuilt: Boolean(
+        this.dynamicState.spaceFacilityBuilt || this.techSpace.isSpaceFacilityBuilt()
+      ),
+      researchSecurityActive: Boolean(
+        this.dynamicState.researchSecurityActive || this.techSpace.isResearchSecurityActive()
+      ),
+      launchSiteSecured: Boolean(
+        this.dynamicState.launchSiteSecured || this.techSpace.isLaunchSiteSecured()
+      ),
+    };
+    this.syncTechSpaceVisualsAndStaff();
   }
 
   buyFromMerchant(
@@ -350,12 +540,42 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
     } else if (task.actionId === 'storm_defense_watch') {
       const enabled = Boolean(task.params.stormWatchEnabled);
       this.applyDynamicState({ ...this.dynamicState, stormWatchActive: enabled });
+    } else if (task.actionId === 'build_science_centre') {
+      this.techSpace.markScienceCentreBuilt(this.dayCount, this.formattedTime);
+      this.applyDynamicState({ ...this.dynamicState, scienceCentreBuilt: true });
+    } else if (task.actionId === 'expand_science_centre') {
+      this.techSpace.markScienceCentreExpanded(this.dayCount, this.formattedTime);
+      this.applyDynamicState({ ...this.dynamicState, scienceCentreExpanded: true });
+    } else if (task.actionId === 'recruit_tech_staff') {
+      this.techSpace.recruitNextTechStaff(this.economy, this.dayCount, this.formattedTime, true);
+      this.syncTechSpaceVisualsAndStaff();
+    } else if (task.actionId === 'build_space_facility') {
+      this.techSpace.markSpaceFacilityBuilt(this.dayCount, this.formattedTime);
+      this.applyDynamicState({ ...this.dynamicState, spaceFacilityBuilt: true });
+    } else if (task.actionId === 'approve_space_programme') {
+      this.techSpace.approveSpaceProgramme(this.dayCount, this.formattedTime, true);
+      this.syncTechSpaceVisualsAndStaff();
+    } else if (task.actionId === 'secure_research_centre') {
+      this.techSpace.setResearchSecurityActive(true, this.dayCount, this.formattedTime);
+      this.applyDynamicState({
+        ...this.dynamicState,
+        researchSecurityActive: true,
+        guardPost: 'research_centre',
+      });
+    } else if (task.actionId === 'secure_launch_site') {
+      this.techSpace.setLaunchSiteSecured(true, this.dayCount, this.formattedTime);
+      this.applyDynamicState({
+        ...this.dynamicState,
+        launchSiteSecured: true,
+        guardPost: 'launch_site',
+      });
     } else {
       // Sync visual harvest/trade props & scaffold state
       this.built.setHarvestBoostActive(this.coordinator.isHarvestBoostActive());
       this.built.setTradeEventActive(this.coordinator.isTradeEventActive());
       this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
       this.built.setEconomicConstructionSite(this.coordinator.getActiveEconomicConstructionSite());
+      this.syncTechSpaceVisualsAndStaff();
     }
 
     if (task.assignedBy === 'mayor') {
@@ -487,6 +707,67 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
 
     for (const completed of coordRes.completedTasks) {
       this.applyCompletedTaskWorldResult(completed);
+    }
+
+    // Phase 8 + Phase 9: Step research, advanced manufacturing, 8-stage spaceship build & launch sequence
+    const techCounts = this.villagers.getTechWorkCounts();
+    const techEvents = this.techSpace.update({
+      dtSec: dt,
+      activeScientistsWorking: techCounts.activeScientistsWorking,
+      engineersOnLaunchSite: techCounts.engineersOnLaunchSite,
+      economy: this.economy,
+      day: this.dayCount,
+      time: this.formattedTime,
+    });
+
+    this.spaceport.applyState({
+      scienceCentreBuilt: this.techSpace.isScienceCentreBuilt(),
+      scienceCentreExpanded: this.techSpace.isScienceCentreExpanded(),
+      spaceFacilityBuilt: this.techSpace.isSpaceFacilityBuilt(),
+      researchSecurityActive: this.techSpace.isResearchSecurityActive(),
+      launchSiteSecured: this.techSpace.isLaunchSiteSecured(),
+      spaceshipStage: this.techSpace.getSpaceshipStage(),
+      activeConstructionSite: coordRes.activeTechConstructionSite,
+    });
+    this.spaceport.update(
+      elapsed,
+      this.techSpace.getLaunchPhase(),
+      this.techSpace.getLaunchVisualProgress()
+    );
+
+    if (techEvents.completedTech) {
+      this.mayor.showSpeechBubble(`Breakthrough: ${techEvents.completedTech.replace(/_/g, ' ')}!`, 5.0);
+      this.onTechSpaceEventCallback?.({
+        kind: 'research',
+        title: 'Technology Researched',
+        body: `Oakridge scientists completed research on ${techEvents.completedTech.replace(/_/g, ' ')}!`,
+      });
+    }
+    if (techEvents.completedManufacturing) {
+      this.onTechSpaceEventCallback?.({
+        kind: 'manufacture',
+        title: 'Component Manufactured',
+        body: `Delivered +${techEvents.completedManufacturing.amount} ${techEvents.completedManufacturing.name} to Oakridge Warehouse.`,
+      });
+    }
+    if (typeof techEvents.completedSpaceshipStage === 'number') {
+      this.syncTechSpaceVisualsAndStaff();
+      this.mayor.showSpeechBubble(
+        `Spaceship Stage ${techEvents.completedSpaceshipStage}/8 complete!`,
+        5.5
+      );
+      this.onTechSpaceEventCallback?.({
+        kind: 'spaceship',
+        title: `Spaceship Stage ${techEvents.completedSpaceshipStage}/8 Built`,
+        body: `Engineers finished Stage ${techEvents.completedSpaceshipStage} of the Oakridge Explorer on the Launch Pad!`,
+      });
+    }
+    if (techEvents.enteredOrbitNow) {
+      this.onTechSpaceEventCallback?.({
+        kind: 'orbit',
+        title: 'Orbit Achieved!',
+        body: 'Oakridge Explorer has cleared the atmosphere and entered Low Orbit!',
+      });
     }
   }
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Settings, Sparkles, Users } from 'lucide-react';
+import { Maximize2, Minimize2, Rocket, RotateCcw, Settings, Sparkles, Users } from 'lucide-react';
 import {
   EngineHudSnapshot,
   GameSettings,
@@ -34,6 +34,7 @@ interface GameHUDProps {
   onOpenSettings: () => void;
   onToggleChat: () => void;
   onToggleVillagePanel: () => void;
+  onReturnFromSpace?: () => void;
   onRequestLandscapeLock: () => Promise<boolean>;
 }
 
@@ -57,6 +58,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenSettings,
   onToggleChat,
   onToggleVillagePanel,
+  onReturnFromSpace,
   onRequestLandscapeLock,
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -154,7 +156,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
-          {/* Quiet Oakridge Village economy readout (Treasury, Food, Purse) */}
+          {/* Quiet Oakridge Village economy & tech readout */}
           {hud.regionId === 'village' && hud.villageEconomy && (
             <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-300/90 whitespace-nowrap font-mono-num">
               <span className="text-amber-300">Vault {hud.villageEconomy.treasuryGold}g</span>
@@ -162,10 +164,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 ·
               </span>
               <span className="text-emerald-300">Food {hud.villageEconomy.totalFoodUnits}</span>
-              <span aria-hidden="true" className="text-slate-500">
-                ·
-              </span>
-              <span className="text-yellow-200">You {hud.villageEconomy.playerInventory.gold}g</span>
+              {hud.techSpace?.scienceCentreBuilt && (
+                <>
+                  <span aria-hidden="true" className="text-slate-500">
+                    ·
+                  </span>
+                  <span className="text-cyan-300">
+                    RP {Math.floor(hud.techSpace.researchPoints)}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Orbital Space Flight Quick Readout */}
+          {hud.regionId === 'space' && (
+            <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-cyan-200 whitespace-nowrap font-mono-num">
+              <Rocket className="w-3 h-3 text-cyan-300 shrink-0" />
+              <span>Oakridge Explorer · Orbit Active</span>
             </div>
           )}
 
@@ -192,12 +208,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2">
             <PWAInstallButton variant="compact" />
 
-            {(hud.regionId === 'village' || hud.villageCivilization) && (
+            {hud.regionId === 'space' && onReturnFromSpace && (
+              <button
+                type="button"
+                onClick={onReturnFromSpace}
+                aria-label="Return to Oakridge Village"
+                className="h-11 px-3 rounded-lg bg-cyan-500/25 border border-cyan-300/65 text-cyan-100 hover:bg-cyan-500/35 flex items-center gap-1.5 text-xs font-semibold active:scale-95 transition-transform"
+              >
+                <RotateCcw className="w-4 h-4 text-cyan-200 shrink-0" />
+                <span>Return to Village</span>
+              </button>
+            )}
+
+            {(hud.regionId === 'village' || hud.villageCivilization) && hud.regionId !== 'space' && (
               <button
                 type="button"
                 onClick={onToggleVillagePanel}
                 aria-label={villagePanelOpen ? 'Close Oakridge Village activity' : 'Open Oakridge Village activity'}
-                title="Oakridge Village Activity & Orders"
+                title="Oakridge Village Activity, Research & Spaceport"
                 className={`relative h-11 px-2.5 sm:px-3 rounded-lg border flex items-center gap-1.5 text-xs font-medium active:scale-95 transition-transform ${
                   villagePanelOpen
                     ? 'bg-amber-500/25 border-amber-300/65 text-amber-100'
@@ -268,10 +296,33 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             playerZ={hud.playerZ}
             playerYaw={hud.playerYaw}
             builtHouses={hud.villageState?.builtHouses ?? 0}
+            scienceCentreBuilt={Boolean(hud.techSpace?.scienceCentreBuilt)}
+            spaceFacilityBuilt={Boolean(hud.techSpace?.spaceFacilityBuilt)}
+            spaceshipStage={hud.techSpace?.spaceshipStage ?? 0}
             compact={compactLandscape}
           />
         </div>
       </div>
+
+      {/* LIVE SPACE LAUNCH COUNTDOWN / IGNITION / LIFTOFF BANNER */}
+      {hud.regionId === 'village' &&
+        hud.techSpace &&
+        (hud.techSpace.launchPhase === 'countdown' ||
+          hud.techSpace.launchPhase === 'ignition' ||
+          hud.techSpace.launchPhase === 'liftoff') && (
+          <div className="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-30 rounded-xl bg-[#071124]/92 border border-cyan-300/65 px-4 py-2 text-center shadow-2xl">
+            <div className="font-mono-num text-sm sm:text-base font-bold tracking-wider text-cyan-200">
+              {hud.techSpace.launchPhase === 'countdown'
+                ? `LAUNCH COUNTDOWN · T-${hud.techSpace.launchCountdownSec.toFixed(1)}s`
+                : hud.techSpace.launchPhase === 'ignition'
+                  ? 'MAIN ENGINES IGNITING — FULL THRUST'
+                  : 'LIFTOFF! ASCENDING TO LOW ORBIT'}
+            </div>
+            <div className="text-[10.5px] text-slate-300 mt-0.5">
+              Oakridge Explorer · Northern Launch Plateau
+            </div>
+          </div>
+        )}
 
       {/* TOP-CENTER DISCOVERY / ROOM NOTIFICATION (unobtrusive, auto-dismisses) */}
       {notification && (

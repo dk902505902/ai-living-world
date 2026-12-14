@@ -125,6 +125,34 @@ export function generateNpcToNpcExchange(
     };
   }
 
+  // Scientist / Researcher / Engineer / Inventor / Technician exchange
+  const isTech = (r: VillagerIdentityProfile['role']) =>
+    r === 'scientist' ||
+    r === 'researcher' ||
+    r === 'engineer' ||
+    r === 'inventor' ||
+    r === 'technician';
+  if (isTech(speakerA.role) || isTech(speakerB.role)) {
+    const pairs: LocalNpcExchange[] = [
+      {
+        topic: 'Scientific Research',
+        speakerALine: 'Our latest alloy heat-test held steady—the Science Centre instruments are humming!',
+        speakerBLine: 'Incredible progress! Once the World Owner approves the next blueprint, we will be ready.',
+      },
+      {
+        topic: 'Aerospace Engineering',
+        speakerALine: 'Have you seen the northern launch plateau? Every truss ring lines up to the millimeter.',
+        speakerBLine: 'Aye, Oakridge is stepping from medieval timber straight toward the stars!',
+      },
+      {
+        topic: 'Power & Telemetry',
+        speakerALine: 'The electrical conduits are balanced and the energy cells are holding full charge.',
+        speakerBLine: 'Music to my ears—navigation and life-support tests will run smoothly.',
+      },
+    ];
+    return pairs[idx % pairs.length];
+  }
+
   // Guard <-> Guard watch handoff
   if (speakerA.role === 'guard' && speakerB.role === 'guard') {
     const pairs: LocalNpcExchange[] = [
@@ -216,6 +244,18 @@ export function getActiveTaskSpeechLine(task: VillageTask, progressPct: number):
       return `Preparing perimeter defense (${progressPct}%)`;
     case 'security_response_sweep':
       return `Inspecting village perimeter (${progressPct}%)`;
+    case 'build_science_centre':
+      return `Constructing Science Centre (${progressPct}%)`;
+    case 'expand_science_centre':
+      return `Expanding Science Lab Wing (${progressPct}%)`;
+    case 'build_space_facility':
+      return `Building Space Research Facility (${progressPct}%)`;
+    case 'secure_research_centre':
+      return `Securing Science Centre (${progressPct}%)`;
+    case 'secure_launch_site':
+      return `Securing Launch Pad Perimeter (${progressPct}%)`;
+    case 'advance_spaceship_stage':
+      return `Assembling spacecraft (${progressPct}%)`;
     default:
       return `Working on ${task.title} (${progressPct}%)`;
   }

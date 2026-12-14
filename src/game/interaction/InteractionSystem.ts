@@ -218,6 +218,12 @@ export class InteractionSystem {
 
     for (let i = 0; i < bucket.interactables.length; i++) {
       const item = bucket.interactables[i];
+      if (item.group && !item.group.visible) {
+        if (item.highlightRing) {
+          item.highlightRing.visible = false;
+        }
+        continue;
+      }
       const dx = item.def.x - playerX;
       const dz = item.def.z - playerZ;
       const distSq = dx * dx + dz * dz;

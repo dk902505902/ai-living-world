@@ -7,7 +7,12 @@ export type VillagerOccupation =
   | 'blacksmith'
   | 'builder'
   | 'guard'
-  | 'villager';
+  | 'villager'
+  | 'scientist'
+  | 'researcher'
+  | 'engineer'
+  | 'inventor'
+  | 'technician';
 
 export type ScheduleBlock = 'morning' | 'afternoon' | 'evening' | 'night';
 

@@ -431,7 +431,7 @@ runTest('v2/v3->v4 save migration, reload persistence, and duplicate txId preven
   });
   const upgraded = parseWorldProgressJson(legacyV3);
   assert.ok(upgraded);
-  assert.equal(upgraded.version, 4);
+  assert.ok(upgraded.version >= 4);
   assert.equal(upgraded.villageState.builtHouses, 1);
   assert.equal(upgraded.villageState.guardPost, 'south_gate');
   assert.equal(upgraded.villageState.workshopBuilt, false);

@@ -227,6 +227,51 @@ export class VillageEconomyEngine {
   }
 
   /**
+   * Idempotently spends gold and warehouse resources immediately (used for research,
+   * advanced manufacturing inputs, and specialist recruitment stipends).
+   */
+  spendBundleImmediately(
+    clientTxId: string,
+    cost: ResourceCostBundle,
+    summaryLabel: string,
+    day: number,
+    time: string
+  ): { ok: boolean; summary: string } {
+    if (this.processedTxIds.has(clientTxId)) {
+      return { ok: true, summary: `${summaryLabel} already paid.` };
+    }
+    const check = this.canAffordCost(cost);
+    if (!check.ok) {
+      return {
+        ok: false,
+        summary: `Insufficient village resources. Needed: ${check.missing.join(', ')}.`,
+      };
+    }
+
+    this.treasuryGold = Math.max(0, this.treasuryGold - cost.gold);
+    for (const [id, req] of Object.entries(cost.resources)) {
+      const amt = Math.max(0, Math.floor(req ?? 0));
+      if (amt <= 0) continue;
+      const rId = id as ResourceId;
+      this.quantities[rId] = Math.max(0, this.quantities[rId] - amt);
+      this.recordRateEvent(this.consumptionEvents[rId], amt);
+    }
+
+    this.logTransaction({
+      clientTxId,
+      kind: 'construction_cost',
+      quantity: 1,
+      unitPrice: cost.gold,
+      totalGold: cost.gold,
+      day,
+      time,
+      summary: `${summaryLabel} (${cost.gold}g + materials).`,
+    });
+
+    return { ok: true, summary: `${summaryLabel} funded from Oakridge Warehouse & Treasury.` };
+  }
+
+  /**
    * Checks whether unreserved Village Warehouse stock & Treasury Gold can cover a cost bundle.
    */
   canAffordCost(cost: ResourceCostBundle): { ok: boolean; missing: string[] } {
@@ -383,7 +428,17 @@ export class VillageEconomyEngine {
   }): ProductionStepFeedback {
     const { npcId, npcName, role, scheduleBlock, isWorking, dtSec, harvestBoostActive, day, time } =
       params;
-    if (!isWorking || scheduleBlock === 'night' || role === 'guard' || role === 'merchant') {
+    if (
+      !isWorking ||
+      scheduleBlock === 'night' ||
+      role === 'guard' ||
+      role === 'merchant' ||
+      role === 'scientist' ||
+      role === 'researcher' ||
+      role === 'engineer' ||
+      role === 'inventor' ||
+      role === 'technician'
+    ) {
       return {};
     }
 
@@ -978,7 +1033,7 @@ export class VillageEconomyEngine {
       if (FOOD_RESOURCE_IDS.includes(def.id)) {
         totalFoodUnits += qty;
       }
-      if (avail <= Math.max(4, Math.floor(cap * 0.18))) {
+      if (def.category !== 'advanced' && avail <= Math.max(4, Math.floor(cap * 0.18))) {
         lowResources.push(def.id);
       }
       if (qty >= cap) {

@@ -4,9 +4,11 @@ import {
   ClipboardList,
   Coins,
   Crown,
+  FlaskConical,
   Hammer,
   MessageCircle,
   Package,
+  Rocket,
   Shield,
   Sparkles,
   Store,
@@ -16,6 +18,12 @@ import {
   X,
 } from 'lucide-react';
 import { VillagePanelTab } from '../../game/core/GameStateTypes';
+import {
+  TechId,
+  TechSpaceActionResult,
+  TechSpaceSnapshot,
+} from '../../game/technology/TechnologyTypes';
+import { LeadershipCouncilOutcome, TechSpaceDashboard } from './TechSpaceDashboard';
 import {
   EconomySnapshot,
   EconomyTradeResult,
@@ -48,6 +56,7 @@ interface VillageActivityPanelProps {
   civilization?: VillageCivilizationSnapshot;
   villageState?: VillageDynamicState;
   economy?: EconomySnapshot;
+  techSpace?: TechSpaceSnapshot;
   visualHeight: number;
   visualOffsetTop: number;
   compactLandscape: boolean;
@@ -72,6 +81,13 @@ interface VillageActivityPanelProps {
     quantity: number,
     clientTxId: string
   ) => Promise<EconomyTradeResult>;
+  onStartResearch: (techId: TechId) => Promise<TechSpaceActionResult>;
+  onStartManufacturing: (recipeId: string) => Promise<TechSpaceActionResult>;
+  onRecruitTechStaff: () => Promise<TechSpaceActionResult>;
+  onApproveSpaceProgramme: () => Promise<TechSpaceActionResult>;
+  onApproveNextSpaceshipStage: () => Promise<TechSpaceActionResult>;
+  onAuthorizeLaunch: () => Promise<TechSpaceActionResult>;
+  onRunLeadershipCouncil: (topic: string) => Promise<LeadershipCouncilOutcome>;
   onOpenLeaderChat: (leader: LeadershipCharacterId) => void;
   onClose: () => void;
 }
@@ -83,12 +99,18 @@ const ROLE_LABELS: Record<string, string> = {
   builder: 'Builder',
   guard: 'Guard',
   villager: 'Villager',
+  scientist: 'Scientist',
+  researcher: 'Researcher',
+  engineer: 'Engineer',
+  inventor: 'Inventor',
+  technician: 'Technician',
 };
 
 const CATEGORY_ORDER: Array<{ id: ResourceCategory; label: string }> = [
   { id: 'food', label: 'Food Reserves' },
   { id: 'raw', label: 'Raw Materials' },
   { id: 'crafted', label: 'Crafted Goods' },
+  { id: 'advanced', label: 'Advanced Tech Components' },
 ];
 
 /**
@@ -102,6 +124,7 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
   civilization,
   villageState,
   economy,
+  techSpace,
   visualHeight,
   visualOffsetTop,
   compactLandscape,
@@ -110,6 +133,13 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
   onDispatchQuickTask,
   onBuyItem,
   onSellItem,
+  onStartResearch,
+  onStartManufacturing,
+  onRecruitTechStaff,
+  onApproveSpaceProgramme,
+  onApproveNextSpaceshipStage,
+  onAuthorizeLaunch,
+  onRunLeadershipCouncil,
   onOpenLeaderChat,
   onClose,
 }) => {
@@ -253,21 +283,23 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
         </div>
       </div>
 
-      {/* Navigation Tabs (Compact 5-Tab Bar for Landscape Mobile) */}
-      <div className="grid grid-cols-5 gap-1 px-2.5 py-1.5 border-b border-white/10 bg-[#0d1122] shrink-0">
+      {/* Navigation Tabs (Compact 7-Tab Bar for Landscape Mobile) */}
+      <div className="grid grid-cols-7 gap-1 px-2 py-1.5 border-b border-white/10 bg-[#0d1122] shrink-0">
         {(
           [
             {
               id: 'tasks',
               label:
                 civilization && civilization.pendingProposals.length > 0
-                  ? `Orders(${civilization.pendingProposals.length})`
+                  ? `Ord(${civilization.pendingProposals.length})`
                   : 'Orders',
               icon: ClipboardList,
             },
             { id: 'economy', label: 'Depot', icon: Warehouse },
             { id: 'market', label: 'Market', icon: Store },
-            { id: 'villagers', label: 'Citizens', icon: Users },
+            { id: 'research', label: 'Lab', icon: FlaskConical },
+            { id: 'spaceport', label: 'Space', icon: Rocket },
+            { id: 'villagers', label: 'Folk', icon: Users },
             { id: 'chronicle', label: 'Log', icon: MessageCircle },
           ] as const
         ).map((item) => {
@@ -278,14 +310,16 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`min-h-[34px] rounded-lg border px-1 py-1 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
+              className={`min-h-[34px] rounded-lg border px-0.5 py-1 text-[10px] font-medium flex flex-col items-center justify-center gap-0.5 transition-colors ${
                 active
-                  ? 'bg-amber-500/20 border-amber-300/60 text-amber-100'
+                  ? item.id === 'research' || item.id === 'spaceport'
+                    ? 'bg-cyan-500/22 border-cyan-300/60 text-cyan-100'
+                    : 'bg-amber-500/20 border-amber-300/60 text-amber-100'
                   : 'bg-[#12172c] border-white/10 text-slate-300 hover:text-white'
               }`}
             >
               <Icon className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{item.label}</span>
+              <span className="truncate max-w-full leading-none">{item.label}</span>
             </button>
           );
         })}
@@ -887,6 +921,22 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
               )}
             </section>
           </div>
+        ) : (tab === 'research' || tab === 'spaceport') && techSpace ? (
+          <TechSpaceDashboard
+            view={tab}
+            techSpace={techSpace}
+            economy={economy}
+            busyId={busyId}
+            onFeedback={setFeedback}
+            onDispatchQuickTask={onDispatchQuickTask}
+            onStartResearch={onStartResearch}
+            onStartManufacturing={onStartManufacturing}
+            onRecruitTechStaff={onRecruitTechStaff}
+            onApproveSpaceProgramme={onApproveSpaceProgramme}
+            onApproveNextSpaceshipStage={onApproveNextSpaceshipStage}
+            onAuthorizeLaunch={onAuthorizeLaunch}
+            onRunLeadershipCouncil={onRunLeadershipCouncil}
+          />
         ) : tab === 'villagers' ? (
           <div className="space-y-2">
             {civilization.villagers.map((v) => (

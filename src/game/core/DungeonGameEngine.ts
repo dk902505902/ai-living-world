@@ -32,6 +32,7 @@ import {
   VillageOrderParams,
 } from '../future-ai/actions/VillageActionTypes';
 import { LeadershipCharacterId } from '../future-ai/types/LeadershipAITypes';
+import { TechId, TechSpaceActionResult } from '../technology/TechnologyTypes';
 import { AudioSynth } from './AudioSynth';
 import { EngineCallbacks, EngineHudSnapshot, GameSettings, WorldRegionId } from './GameStateTypes';
 import { PerformanceMonitor } from './PerformanceMonitor';
@@ -59,6 +60,7 @@ export class DungeonGameEngine {
   private weatherManager!: WeatherManager;
   private transitionManager = new WorldTransitionManager();
   private playerController!: PlayerController;
+  private playerModel!: PlayerModel;
   private interactionSystem!: InteractionSystem;
   private inputManager!: InputManager;
   private occlusionFader = new CameraOcclusionFader();
@@ -171,6 +173,19 @@ export class DungeonGameEngine {
         this.emitHudSnapshot();
       });
 
+      this.envManager.setOnTechSpaceEvent((ev) => {
+        if (ev.kind === 'spaceship') {
+          this.envManager.refreshVillageColliders();
+        }
+        this.audioSynth.playInteractChime('relic');
+        this.pushNotification(ev.title, ev.body);
+        this.persistWorldProgress();
+        this.emitHudSnapshot();
+        if (ev.kind === 'orbit' && this.envManager.getActiveRegionId() === 'village') {
+          void this.transitionToRegion('space', 'from_village');
+        }
+      });
+
       // Dynamic Day/Night celestial sky & Weather simulation layers (starts in cozy Golden Twilight 18:45)
       this.dayNightManager = new DayNightManager(
         this.tracker,
@@ -187,6 +202,7 @@ export class DungeonGameEngine {
       this.scene.add(this.weatherManager.root);
 
       const playerModel = new PlayerModel(this.materials, this.tracker);
+      this.playerModel = playerModel;
       this.scene.add(playerModel.root);
       this.playerController = new PlayerController(playerModel, this.collision);
 
@@ -286,6 +302,7 @@ export class DungeonGameEngine {
     this.envManager.setVillageDynamicState(saved.villageState);
     this.envManager.setVillageCivilizationState(saved.civilizationState);
     this.envManager.setVillageEconomyState(saved.economyState);
+    this.envManager.setVillageTechSpaceState(saved.techSpaceState);
 
     if (saved.dungeonExitOpen || saved.regionId !== 'dungeon') {
       this.envManager.setDungeonExitOpen(true, true);
@@ -313,6 +330,19 @@ export class DungeonGameEngine {
       );
       await this.envManager.activateRegion('village');
       this.interactionSystem.setActiveRegion('village');
+    } else if (saved.regionId === 'space') {
+      this.callbacks.onLoadingProgress(85, 'Entering Low Planetary Orbit...');
+      await this.envManager.ensureVillageLoaded();
+      const space = await this.envManager.ensureSpaceLoaded();
+      this.interactionSystem.registerRegion(
+        'space',
+        space.interactables,
+        space.props,
+        space.runeCircles
+      );
+      await this.envManager.activateRegion('space');
+      this.interactionSystem.setActiveRegion('space');
+      this.playerModel.root.visible = false;
     }
 
     const activeRegion = this.envManager.getActiveRegion();
@@ -324,12 +354,24 @@ export class DungeonGameEngine {
       activeRegion.isOutdoor,
       (x0, z0, x1, z1) => this.collision.resolveCameraRay(x0, z0, x1, z1)
     );
-    this.cameraController.snapTo(
-      this.playerController.position.x,
-      this.playerController.position.y,
-      this.playerController.position.z,
-      saved.playerYaw
-    );
+    if (activeRegion.id === 'space') {
+      const space = this.envManager.getSpaceRegion();
+      if (space) {
+        this.cameraController.snapTo(
+          space.spacecraftPos.x,
+          space.spacecraftPos.y,
+          space.spacecraftPos.z,
+          space.spacecraftYaw
+        );
+      }
+    } else {
+      this.cameraController.snapTo(
+        this.playerController.position.x,
+        this.playerController.position.y,
+        this.playerController.position.z,
+        saved.playerYaw
+      );
+    }
     this.occlusionFader.setRegionRoot(activeRegion.root);
   }
 
@@ -355,6 +397,7 @@ export class DungeonGameEngine {
       villageState: this.envManager.getVillageDynamicState(),
       civilizationState: this.envManager.getVillageCivilizationState(),
       economyState: this.envManager.getVillageEconomyState(),
+      techSpaceState: this.envManager.getVillageTechSpaceState(),
     });
   }
 
@@ -510,6 +553,104 @@ export class DungeonGameEngine {
     return res;
   }
 
+  // --- Phase 8 + Phase 9 Technology Research, Manufacturing, Spacecraft & Launch Controls ---
+
+  async startTechResearch(techId: TechId): Promise<TechSpaceActionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.startTechResearch(techId);
+    if (res.ok) {
+      this.audioSynth.playInteractChime('relic');
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async startManufacturingJob(recipeId: string): Promise<TechSpaceActionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.startManufacturingJob(recipeId);
+    if (res.ok) {
+      this.audioSynth.playInteractChime('flame');
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async recruitTechSpecialist(): Promise<TechSpaceActionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.recruitTechSpecialist();
+    if (res.ok) {
+      this.audioSynth.playInteractChime('relic');
+      this.pushNotification('Specialist Recruited', res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async approveSpaceProgramme(): Promise<TechSpaceActionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.approveSpaceProgramme();
+    if (res.ok) {
+      this.audioSynth.playInteractChime('relic');
+      this.pushNotification('Oakridge Space Programme', res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async approveNextSpaceshipStage(): Promise<TechSpaceActionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.approveNextSpaceshipStage();
+    if (res.ok) {
+      this.audioSynth.playInteractChime('relic');
+      this.pushNotification('Spaceship Stage Approved', res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async authorizeSpaceLaunch(): Promise<TechSpaceActionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.authorizeSpaceLaunch();
+    if (res.ok) {
+      this.audioSynth.playGateOpen();
+      this.pushNotification('LAUNCH AUTHORIZED!', res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async returnFromSpaceToVillage(): Promise<void> {
+    if (this.disposed || !this.envManager) return;
+    if (this.envManager.getActiveRegionId() !== 'space') return;
+    const village = await this.envManager.ensureVillageLoaded();
+    village.resetLaunchPadAfterReturn();
+    await this.transitionToRegion('village', 'from_space');
+  }
+
   setInputBlocked(blocked: boolean): void {
     this.inputBlocked = blocked;
     this.inputManager?.setInputBlocked(blocked);
@@ -587,6 +728,18 @@ export class DungeonGameEngine {
       return;
     }
 
+    // 2b. Phase 8/9 3D Science, Space Facility & Launch Control Consoles
+    if (prompt.id === 'village_science_console' || prompt.id === 'village_space_console') {
+      this.audioSynth.playInteractChime('relic');
+      this.callbacks.onOpenVillagePanel?.('research');
+      return;
+    }
+    if (prompt.id === 'village_launch_console') {
+      this.audioSynth.playInteractChime('relic');
+      this.callbacks.onOpenVillagePanel?.('spaceport');
+      return;
+    }
+
     // 3. Autonomous Living Villagers — contextual zero-API greeting
     if (prompt.id.startsWith('villager_')) {
       const village = this.envManager.getVillageRegion();
@@ -647,7 +800,7 @@ export class DungeonGameEngine {
 
   private async transitionToRegion(
     targetRegion: WorldRegionId,
-    origin: 'from_dungeon' | 'from_forest' | 'from_village'
+    origin: 'from_dungeon' | 'from_forest' | 'from_village' | 'from_space'
   ): Promise<void> {
     if (!this.transitionManager.canTrigger) return;
 
@@ -678,12 +831,26 @@ export class DungeonGameEngine {
         label = 'Stepping into the Whispering Forest...';
         arrivalHint = 'Follow the northern trail past Starlight Ruins to reach Oakridge Village.';
       }
+    } else if (targetRegion === 'space') {
+      spawnX = 0;
+      spawnZ = 0;
+      spawnYaw = Math.PI;
+      label = 'Ascending to Low Planetary Orbit...';
+      arrivalHint = 'Welcome to Orbit above Oakridge Prime! Pilot the Oakridge Explorer or return to Oakridge anytime.';
     } else {
-      spawnX = VILLAGE_PLAYER_SPAWN.x;
-      spawnZ = VILLAGE_PLAYER_SPAWN.z;
-      spawnYaw = VILLAGE_PLAYER_SPAWN.yaw;
-      label = 'Entering Oakridge Village...';
-      arrivalHint = 'Visit Mayor Aldric at Town Hall (north) or Commander Lyra at Headquarters (east).';
+      if (origin === 'from_space') {
+        spawnX = 0;
+        spawnZ = -52.5;
+        spawnYaw = Math.PI;
+        label = 'Re-entering Oakridge Atmosphere...';
+        arrivalHint = 'Safely landed back at Oakridge Launch Control Plateau.';
+      } else {
+        spawnX = VILLAGE_PLAYER_SPAWN.x;
+        spawnZ = VILLAGE_PLAYER_SPAWN.z;
+        spawnYaw = VILLAGE_PLAYER_SPAWN.yaw;
+        label = 'Entering Oakridge Village...';
+        arrivalHint = 'Visit Mayor Aldric at Town Hall (north) or Commander Lyra at Headquarters (east).';
+      }
     }
 
     await this.transitionManager.execute(
@@ -709,10 +876,20 @@ export class DungeonGameEngine {
               village.props,
               village.runeCircles
             );
+          } else if (req.targetRegion === 'space') {
+            const space = await this.envManager.ensureSpaceLoaded();
+            space.resetOrbitalPosition();
+            this.interactionSystem.registerRegion(
+              'space',
+              space.interactables,
+              space.props,
+              space.runeCircles
+            );
           }
 
           const region = await this.envManager.activateRegion(req.targetRegion);
           this.interactionSystem.setActiveRegion(req.targetRegion);
+          this.playerModel.root.visible = req.targetRegion !== 'space';
           this.playerController.setGroundHeightProvider((x, z) => region.getGroundHeight(x, z));
           this.playerController.teleport(req.spawnX, req.spawnZ, req.spawnYaw);
           this.cameraController.setRegionLimits(
@@ -721,12 +898,24 @@ export class DungeonGameEngine {
             region.isOutdoor,
             (x0, z0, x1, z1) => this.collision.resolveCameraRay(x0, z0, x1, z1)
           );
-          this.cameraController.snapTo(
-            this.playerController.position.x,
-            this.playerController.position.y,
-            this.playerController.position.z,
-            req.spawnYaw
-          );
+          if (req.targetRegion === 'space') {
+            const space = this.envManager.getSpaceRegion();
+            if (space) {
+              this.cameraController.snapTo(
+                space.spacecraftPos.x,
+                space.spacecraftPos.y,
+                space.spacecraftPos.z,
+                space.spacecraftYaw
+              );
+            }
+          } else {
+            this.cameraController.snapTo(
+              this.playerController.position.x,
+              this.playerController.position.y,
+              this.playerController.position.z,
+              req.spawnYaw
+            );
+          }
           this.occlusionFader.setRegionRoot(region.root);
           this.audioSynth.setEnvironment(req.targetRegion);
 
@@ -910,6 +1099,7 @@ export class DungeonGameEngine {
       villageState: this.envManager.getVillageDynamicState(),
       villageCivilization: village?.getCivilizationSnapshot(),
       villageEconomy: village?.getEconomySnapshot(),
+      techSpace: village?.getTechSpaceSnapshot(),
     };
   }
 
@@ -954,26 +1144,54 @@ export class DungeonGameEngine {
       this.worldMoveInput.moveZ = camRightZ * rawMoveInput.moveX + camForwardZ * -rawMoveInput.moveZ;
       this.worldMoveInput.magnitude = rawMoveInput.magnitude;
 
-      this.playerController.update(dt, this.elapsed, this.worldMoveInput, () => {
-        const footstepSurface =
-          activeRegion.id === 'forest' ? 'grass' : 'stone';
-        this.audioSynth.playFootstep(footstepSurface);
-      });
+      let px = this.playerController.position.x;
+      let py = this.playerController.position.y;
+      let pz = this.playerController.position.z;
 
-      const px = this.playerController.position.x;
-      const py = this.playerController.position.y;
-      const pz = this.playerController.position.z;
+      if (activeRegion.id === 'space') {
+        const space = this.envManager.getSpaceRegion();
+        if (space) {
+          space.updateFlight(
+            dt,
+            this.worldMoveInput.moveX,
+            this.worldMoveInput.moveZ,
+            this.worldMoveInput.magnitude
+          );
+          px = space.spacecraftPos.x;
+          py = space.spacecraftPos.y;
+          pz = space.spacecraftPos.z;
+          this.playerController.position.set(px, py, pz);
+          this.cameraController.update(
+            dt,
+            px,
+            py,
+            pz,
+            space.spacecraftVel.x,
+            space.spacecraftVel.z,
+            rawMoveInput.moveX
+          );
+        }
+      } else {
+        this.playerController.update(dt, this.elapsed, this.worldMoveInput, () => {
+          const footstepSurface = activeRegion.id === 'forest' ? 'grass' : 'stone';
+          this.audioSynth.playFootstep(footstepSurface);
+        });
 
-      this.cameraController.update(
-        dt,
-        px,
-        py,
-        pz,
-        this.playerController.velocity.x,
-        this.playerController.velocity.z,
-        rawMoveInput.moveX
-      );
-      this.occlusionFader.update(dt, this.cameraController.camera, px, py, pz);
+        px = this.playerController.position.x;
+        py = this.playerController.position.y;
+        pz = this.playerController.position.z;
+
+        this.cameraController.update(
+          dt,
+          px,
+          py,
+          pz,
+          this.playerController.velocity.x,
+          this.playerController.velocity.z,
+          rawMoveInput.moveX
+        );
+        this.occlusionFader.update(dt, this.cameraController.camera, px, py, pz);
+      }
 
       // Update continuous world clock & outdoor Day/Night + Weather atmosphere
       const celestial = this.dayNightManager.update(

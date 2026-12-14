@@ -122,6 +122,61 @@ export const RESOURCE_CATALOG: ResourceDefinition[] = [
     initialQuantity: 8,
     description: 'Lantern kits, sturdy satchels, and traveler gear sold at market.',
   },
+  // Phase 8 & 9 Advanced Materials & Spacecraft Components (initialQuantity 0 — must be manufactured)
+  {
+    id: 'advanced_alloys',
+    name: 'Advanced Alloys',
+    category: 'advanced',
+    baseValue: 42,
+    defaultCapacity: 40,
+    initialQuantity: 0,
+    description: 'High-strength refined metallic alloys smelted for labs and spacecraft hulls.',
+  },
+  {
+    id: 'electrical_components',
+    name: 'Electrical Components',
+    category: 'advanced',
+    baseValue: 48,
+    defaultCapacity: 35,
+    initialQuantity: 0,
+    description: 'Precision copper coils, conduits, switches, and instrument relays.',
+  },
+  {
+    id: 'energy_cells',
+    name: 'Energy Cells',
+    category: 'advanced',
+    baseValue: 56,
+    defaultCapacity: 30,
+    initialQuantity: 0,
+    description: 'Compact high-density rechargeable electrical storage packs.',
+  },
+  {
+    id: 'engine_components',
+    name: 'Engine Components',
+    category: 'advanced',
+    baseValue: 74,
+    defaultCapacity: 24,
+    initialQuantity: 0,
+    description: 'Heat-shielded thruster chambers, fuel pumps, and propulsion nozzles.',
+  },
+  {
+    id: 'navigation_equipment',
+    name: 'Navigation Equipment',
+    category: 'advanced',
+    baseValue: 78,
+    defaultCapacity: 24,
+    initialQuantity: 0,
+    description: 'Gyroscopic star-trackers, telemetry dishes, and orbital flight instruments.',
+  },
+  {
+    id: 'structural_parts',
+    name: 'Structural Parts',
+    category: 'advanced',
+    baseValue: 64,
+    defaultCapacity: 32,
+    initialQuantity: 0,
+    description: 'Reinforced aerospace bulkheads, composite trusses, and pressure frames.',
+  },
 ];
 
 export const ALL_RESOURCE_IDS: ResourceId[] = RESOURCE_CATALOG.map((r) => r.id);
@@ -141,6 +196,14 @@ export const CRAFTED_RESOURCE_IDS: ResourceId[] = [
   'weapons',
   'building_materials',
   'equipment',
+];
+export const ADVANCED_RESOURCE_IDS: ResourceId[] = [
+  'advanced_alloys',
+  'electrical_components',
+  'energy_cells',
+  'engine_components',
+  'navigation_equipment',
+  'structural_parts',
 ];
 
 export interface MerchantCatalogSpec {
@@ -265,6 +328,24 @@ export function getConstructionCostForAction(
     return {
       gold: BASE_CONSTRUCTION_COSTS.build_storage_annex.gold,
       resources: { ...BASE_CONSTRUCTION_COSTS.build_storage_annex.resources },
+    };
+  }
+  if (actionId === 'build_science_centre') {
+    return {
+      gold: 55,
+      resources: { wood: 14, stone: 14, building_materials: 6, iron_tools: 3 },
+    };
+  }
+  if (actionId === 'expand_science_centre') {
+    return {
+      gold: 75,
+      resources: { stone: 14, building_materials: 8, advanced_alloys: 4, electrical_components: 2 },
+    };
+  }
+  if (actionId === 'build_space_facility') {
+    return {
+      gold: 110,
+      resources: { stone: 18, building_materials: 10, advanced_alloys: 6, electrical_components: 4 },
     };
   }
   return null;

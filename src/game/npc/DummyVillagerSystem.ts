@@ -17,8 +17,9 @@ import {
   VillageTask,
 } from '../future-civilization/VillageCivilizationTypes';
 import {
+  ALL_OAKRIDGE_PROFILES,
   createInitialVillagerNeeds,
-  OAKRIDGE_VILLAGER_PROFILES,
+  isTechStaffOccupation,
   resolveScheduledRoutine,
   resolveScheduleBlock,
   stepVillagerNeeds,
@@ -251,6 +252,98 @@ const VILLAGER_VISUAL_STYLES: Record<string, VillagerVisualStyle> = {
       hairStyle: 'cropped',
     },
   },
+  // Phase 8 & 9 Scientific & Aerospace Specialists (distinct lab & engineering coats)
+  villager_scientist_1: {
+    id: 'villager_scientist_1',
+    minQuality: 'performance',
+    walkSpeed: 1.62,
+    style: {
+      bodyType: 'female',
+      heightScale: 0.98,
+      skinColor: 0xedc6a4,
+      hairColor: 0x3b261d,
+      tunicColor: 0xe7eef5,
+      accentColor: 0x22d3ee,
+      pantsColor: 0x253245,
+      bootColor: 0x2e2a2d,
+      hairStyle: 'bun',
+      heldProp: 'scroll',
+      nameplateTitle: 'Dr. Clara',
+      nameplateSubtitle: 'Chief Scientist',
+      nameplateAccent: '#22d3ee',
+    },
+  },
+  villager_researcher_1: {
+    id: 'villager_researcher_1',
+    minQuality: 'performance',
+    walkSpeed: 1.58,
+    style: {
+      bodyType: 'male',
+      heightScale: 1.01,
+      skinColor: 0xdcb28f,
+      hairColor: 0x2e2521,
+      tunicColor: 0xdde6ef,
+      accentColor: 0x38bdf8,
+      pantsColor: 0x2a3548,
+      bootColor: 0x2c241e,
+      hairStyle: 'cropped',
+      heldProp: 'scroll',
+    },
+  },
+  villager_engineer_1: {
+    id: 'villager_engineer_1',
+    minQuality: 'performance',
+    walkSpeed: 1.68,
+    style: {
+      bodyType: 'male',
+      heightScale: 1.03,
+      skinColor: 0xe2b793,
+      hairColor: 0x4a3324,
+      tunicColor: 0x2f5578,
+      accentColor: 0xf59e0b,
+      pantsColor: 0x262d38,
+      bootColor: 0x2c221b,
+      hatType: 'cap',
+      heldProp: 'hammer',
+      nameplateTitle: 'Soren',
+      nameplateSubtitle: 'Lead Engineer',
+      nameplateAccent: '#f59e0b',
+    },
+  },
+  villager_inventor_1: {
+    id: 'villager_inventor_1',
+    minQuality: 'performance',
+    walkSpeed: 1.65,
+    style: {
+      bodyType: 'female',
+      heightScale: 0.97,
+      skinColor: 0xe9c09d,
+      hairColor: 0x6b3222,
+      tunicColor: 0x4c3f7a,
+      accentColor: 0x38bdf8,
+      pantsColor: 0x2a2a3b,
+      bootColor: 0x33241c,
+      hairStyle: 'bun',
+      heldProp: 'scroll',
+    },
+  },
+  villager_technician_1: {
+    id: 'villager_technician_1',
+    minQuality: 'performance',
+    walkSpeed: 1.64,
+    style: {
+      bodyType: 'male',
+      heightScale: 1.0,
+      skinColor: 0xe1b48e,
+      hairColor: 0x252329,
+      tunicColor: 0x2a6168,
+      accentColor: 0xfbbf24,
+      pantsColor: 0x242c36,
+      bootColor: 0x28211c,
+      hatType: 'cap',
+      heldProp: 'hammer',
+    },
+  },
 };
 
 function lerpYaw(current: number, target: number, alpha: number): number {
@@ -267,6 +360,11 @@ const ROLE_ACCENT_HEX: Record<VillagerRole, string> = {
   builder: '#fbbf24',
   guard: '#fca5a5',
   villager: '#93c5fd',
+  scientist: '#22d3ee',
+  researcher: '#38bdf8',
+  engineer: '#fbbf24',
+  inventor: '#c084fc',
+  technician: '#2dd4bf',
 };
 
 /**
@@ -289,16 +387,21 @@ export class DummyVillagerSystem {
   private socialCheckAccum = 0;
   private socialSeedCounter = 1;
   private recentSocialEvents: VillageSocialEvent[] = [];
+  private recruitedTechStaffIds: Set<string> = new Set();
+  private activeQuality: GraphicsQuality = 'high';
+  private activeSpaceshipStageBuild = false;
+  private spaceFacilityBuilt = false;
 
   constructor(tracker: ResourceTracker, initialQuality: GraphicsQuality) {
     this.root.name = 'OakridgeVillagers';
+    this.activeQuality = initialQuality;
 
-    OAKRIDGE_VILLAGER_PROFILES.forEach((profile, idx) => {
+    ALL_OAKRIDGE_PROFILES.forEach((profile, idx) => {
       const visual = VILLAGER_VISUAL_STYLES[profile.id];
       const rig = new CharacterRigBase(visual.style, tracker);
       const startStation = VILLAGER_STATIONS[profile.workStationId] ?? VILLAGER_STATIONS.town_square;
 
-      const offsetAngle = (idx / OAKRIDGE_VILLAGER_PROFILES.length) * Math.PI * 2;
+      const offsetAngle = (idx / ALL_OAKRIDGE_PROFILES.length) * Math.PI * 2;
       const startX = startStation.x + Math.cos(offsetAngle) * 0.9;
       const startZ = startStation.z + Math.sin(offsetAngle) * 0.9;
       rig.root.position.set(startX, 0, startZ);
@@ -388,14 +491,62 @@ export class DummyVillagerSystem {
     }
   }
 
-  applyQuality(quality: GraphicsQuality): void {
+  setTechSpaceContext(options: {
+    recruitedTechStaffIds: string[];
+    activeSpaceshipStageBuild: boolean;
+    spaceFacilityBuilt: boolean;
+  }): void {
+    this.recruitedTechStaffIds = new Set(options.recruitedTechStaffIds);
+    this.activeSpaceshipStageBuild = options.activeSpaceshipStageBuild;
+    this.spaceFacilityBuilt = options.spaceFacilityBuilt;
+    this.applyQuality(this.activeQuality);
+  }
+
+  /**
+   * Computes authentic live counts of:
+   * - activeScientistsWorking: recruited scientific/aerospace staff who are currently active & not resting
+   * - engineersOnLaunchSite: recruited engineers/technicians/builders physically within range of the Launch Pad
+   */
+  getTechWorkCounts(): { activeScientistsWorking: number; engineersOnLaunchSite: number } {
+    let activeScientistsWorking = 0;
+    let engineersOnLaunchSite = 0;
+    const padStation = VILLAGER_STATIONS.launch_pad;
+
     for (const agent of this.agents) {
-      const allowed =
+      if (!agent.visible) continue;
+      const isTech = isTechStaffOccupation(agent.profile.role);
+      if (isTech && !agent.isResting) {
+        activeScientistsWorking += 1;
+      }
+      if (
+        (isTech || agent.profile.role === 'builder') &&
+        !agent.isResting &&
+        padStation
+      ) {
+        const distPad = Math.hypot(
+          agent.rig.root.position.x - padStation.x,
+          agent.rig.root.position.z - padStation.z
+        );
+        if (distPad <= 12.5) {
+          engineersOnLaunchSite += 1;
+        }
+      }
+    }
+    return { activeScientistsWorking, engineersOnLaunchSite };
+  }
+
+  applyQuality(quality: GraphicsQuality): void {
+    this.activeQuality = quality;
+    for (const agent of this.agents) {
+      const isTech = isTechStaffOccupation(agent.profile.role);
+      const recruitedOk = !isTech || this.recruitedTechStaffIds.has(agent.profile.id);
+      const qualityAllowed =
         quality === 'high'
           ? true
           : quality === 'balanced'
             ? agent.visual.minQuality !== 'high'
             : agent.visual.minQuality === 'performance';
+      const allowed = recruitedOk && qualityAllowed;
       agent.visible = allowed;
       agent.rig.root.visible = allowed;
       if (!allowed) {
@@ -530,6 +681,11 @@ export class DummyVillagerSystem {
       guard: 0,
       builder: 0,
       villager: 0,
+      scientist: 0,
+      researcher: 0,
+      engineer: 0,
+      inventor: 0,
+      technician: 0,
     };
     let activeCount = 0;
     const activeHighlights: string[] = [];
@@ -799,6 +955,23 @@ export class DummyVillagerSystem {
         targetFacingYaw = wh.facingYaw;
         arrivalAnim = 'work';
         speedMult = 1.12;
+      } else if (
+        this.activeSpaceshipStageBuild &&
+        (isTechStaffOccupation(agent.profile.role) || agent.profile.role === 'builder') &&
+        scheduleBlock !== 'night' &&
+        VILLAGER_STATIONS.launch_pad
+      ) {
+        const pad = VILLAGER_STATIONS.launch_pad;
+        agent.isResting = false;
+        agent.currentActivity = 'Assembling spacecraft on Oakridge Launch Pad';
+        agent.currentStationId = pad.id;
+        agent.currentStationLabel = pad.label;
+        const slotAngle = (idx * 0.95) % (Math.PI * 2);
+        targetX = pad.x + Math.cos(slotAngle) * 2.2;
+        targetZ = pad.z + Math.sin(slotAngle) * 1.6;
+        targetFacingYaw = Math.atan2(0 - targetX, -65.5 - targetZ);
+        arrivalAnim = 'work';
+        speedMult = 1.32;
       } else {
         const routine = resolveScheduledRoutine(
           agent.profile,
@@ -810,7 +983,12 @@ export class DummyVillagerSystem {
         );
         agent.isResting = routine.isResting;
         agent.currentActivity = routine.activityLabel;
-        const station = VILLAGER_STATIONS[routine.stationId] ?? VILLAGER_STATIONS.town_square;
+        // If Space Research Facility isn't built yet, keep tech staff at Science Centre
+        const resolvedStationId =
+          routine.stationId === 'space_facility' && !this.spaceFacilityBuilt
+            ? 'science_centre'
+            : routine.stationId;
+        const station = VILLAGER_STATIONS[resolvedStationId] ?? VILLAGER_STATIONS.town_square;
         agent.currentStationId = station.id;
         agent.currentStationLabel = station.label;
         const slotAngle = (idx * 1.1) % (Math.PI * 2);

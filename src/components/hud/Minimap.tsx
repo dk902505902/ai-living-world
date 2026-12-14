@@ -17,7 +17,10 @@ import {
   MAYOR_HOME_POS,
   VILLAGE_BUILDINGS,
   VILLAGE_EXPANSION_PLOTS,
+  VILLAGE_LAUNCH_PAD_DEF,
+  VILLAGE_SCIENCE_CENTRE_DEF,
   VILLAGE_SOUTH_GATE,
+  VILLAGE_SPACE_FACILITY_DEF,
 } from '../../game/world/regions/VillageMapData';
 
 interface MinimapProps {
@@ -26,13 +29,15 @@ interface MinimapProps {
   playerZ: number;
   playerYaw: number;
   builtHouses?: number;
+  scienceCentreBuilt?: boolean;
+  spaceFacilityBuilt?: boolean;
+  spaceshipStage?: number;
   compact?: boolean;
 }
 
 /**
  * Compact radar minimap adapting automatically to Ancient Dungeon,
- * Whispering Forest (with northern Village Road Gate), and Oakridge Village
- * (buildings, cobblestone crossroads, Mayor Aldric, Commander Lyra, South Gate).
+ * Whispering Forest, Oakridge Village + Northern Science & Aerospace Plateau, and Low Planetary Orbit.
  */
 export const Minimap: React.FC<MinimapProps> = ({
   regionId,
@@ -40,21 +45,29 @@ export const Minimap: React.FC<MinimapProps> = ({
   playerZ,
   playerYaw,
   builtHouses = 0,
+  scienceCentreBuilt = false,
+  spaceFacilityBuilt = false,
+  spaceshipStage = 0,
   compact = false,
 }) => {
   const isForest = regionId === 'forest';
   const isVillage = regionId === 'village';
+  const isSpace = regionId === 'space';
 
-  const mapX = isForest
-    ? (wx: number) => ((wx + 58) / 116) * 100
-    : isVillage
-      ? (wx: number) => ((wx + 46) / 92) * 100
-      : (wx: number) => ((wx + 18) / 36) * 100;
-  const mapY = isForest
-    ? (wz: number) => ((wz + 62) / 96) * 100
-    : isVillage
-      ? (wz: number) => ((wz + 42) / 88) * 100
-      : (wz: number) => ((wz + 23) / 44) * 100;
+  const mapX = isSpace
+    ? (wx: number) => ((wx + 60) / 120) * 100
+    : isForest
+      ? (wx: number) => ((wx + 58) / 116) * 100
+      : isVillage
+        ? (wx: number) => ((wx + 48) / 96) * 100
+        : (wx: number) => ((wx + 18) / 36) * 100;
+  const mapY = isSpace
+    ? (wz: number) => ((wz + 60) / 120) * 100
+    : isForest
+      ? (wz: number) => ((wz + 62) / 96) * 100
+      : isVillage
+        ? (wz: number) => ((wz + 76) / 122) * 100
+        : (wz: number) => ((wz + 23) / 44) * 100;
 
   const px = mapX(playerX);
   const py = mapY(playerZ);
@@ -68,11 +81,13 @@ export const Minimap: React.FC<MinimapProps> = ({
       }).join(' ')
     : '';
 
-  const borderClass = isForest
-    ? 'bg-[#0c1a14]/88 border border-emerald-300/45'
-    : isVillage
-      ? 'bg-[#121622]/88 border border-amber-300/45'
-      : 'bg-[#0b0d17]/85 border border-amber-300/35';
+  const borderClass = isSpace
+    ? 'bg-[#04091a]/92 border border-cyan-300/55'
+    : isForest
+      ? 'bg-[#0c1a14]/88 border border-emerald-300/45'
+      : isVillage
+        ? 'bg-[#121622]/88 border border-amber-300/45'
+        : 'bg-[#0b0d17]/85 border border-amber-300/35';
 
   return (
     <div
@@ -80,7 +95,13 @@ export const Minimap: React.FC<MinimapProps> = ({
         compact ? 'h-[72px] w-[72px]' : 'h-[86px] w-[86px] sm:h-[100px] sm:w-[100px]'
       } rounded-full overflow-hidden shadow-lg shrink-0 ${borderClass}`}
       aria-label={
-        isVillage ? 'Oakridge Village minimap' : isForest ? 'Forest minimap' : 'Dungeon minimap'
+        isSpace
+          ? 'Orbital radar'
+          : isVillage
+            ? 'Oakridge Village minimap'
+            : isForest
+              ? 'Forest minimap'
+              : 'Dungeon minimap'
       }
     >
       <svg viewBox="0 0 100 100" className="w-full h-full">
@@ -224,14 +245,26 @@ export const Minimap: React.FC<MinimapProps> = ({
               strokeWidth="0.9"
             />
 
-            {/* Main cobblestone roads & central town square */}
+            {/* Northern Science & Aerospace Plateau */}
+            <rect
+              x={mapX(-28)}
+              y={mapY(-74)}
+              width={mapX(28) - mapX(-28)}
+              height={mapY(-36) - mapY(-74)}
+              rx="4"
+              fill="rgba(14, 42, 74, 0.42)"
+              stroke="rgba(56, 189, 248, 0.45)"
+              strokeWidth="0.8"
+            />
+
+            {/* Main cobblestone roads & Science Avenue */}
             <line
               x1={mapX(0)}
-              y1={mapY(-35)}
+              y1={mapY(-68)}
               x2={mapX(0)}
               y2={mapY(42)}
               stroke="rgba(203, 213, 225, 0.48)"
-              strokeWidth="4.2"
+              strokeWidth="3.6"
             />
             <line
               x1={mapX(-30)}
@@ -239,21 +272,47 @@ export const Minimap: React.FC<MinimapProps> = ({
               x2={mapX(30)}
               y2={mapY(3)}
               stroke="rgba(203, 213, 225, 0.42)"
-              strokeWidth="3.6"
+              strokeWidth="3.0"
             />
             <circle
               cx={mapX(0)}
               cy={mapY(4)}
-              r="8.2"
+              r="6.2"
               fill="rgba(203, 213, 225, 0.35)"
               stroke="rgba(251, 191, 36, 0.45)"
               strokeWidth="0.8"
             />
 
+            {/* Science Centre, Space Facility & Launch Pad Markers */}
+            <circle
+              cx={mapX(VILLAGE_SCIENCE_CENTRE_DEF.x)}
+              cy={mapY(VILLAGE_SCIENCE_CENTRE_DEF.z)}
+              r="3.4"
+              fill={scienceCentreBuilt ? '#22d3ee' : 'rgba(56,189,248,0.28)'}
+              stroke="#ecfeff"
+              strokeWidth="0.6"
+            />
+            <circle
+              cx={mapX(VILLAGE_SPACE_FACILITY_DEF.x)}
+              cy={mapY(VILLAGE_SPACE_FACILITY_DEF.z)}
+              r="3.4"
+              fill={spaceFacilityBuilt ? '#818cf8' : 'rgba(129,140,248,0.28)'}
+              stroke="#eef2ff"
+              strokeWidth="0.6"
+            />
+            <circle
+              cx={mapX(VILLAGE_LAUNCH_PAD_DEF.x)}
+              cy={mapY(VILLAGE_LAUNCH_PAD_DEF.z)}
+              r={spaceshipStage >= 1 ? 4.4 : 3.2}
+              fill={spaceshipStage >= 8 ? '#34d399' : spaceshipStage >= 1 ? '#38bdf8' : 'rgba(148,163,184,0.35)'}
+              stroke="#f8fafc"
+              strokeWidth="0.7"
+            />
+
             {/* Village buildings */}
             {VILLAGE_BUILDINGS.map((b) => {
-              const bw = (b.width / 92) * 100;
-              const bh = (b.depth / 88) * 100;
+              const bw = (b.width / 96) * 100;
+              const bh = (b.depth / 122) * 100;
               const fill =
                 b.style === 'town_hall'
                   ? 'rgba(59, 130, 246, 0.65)'
@@ -277,8 +336,8 @@ export const Minimap: React.FC<MinimapProps> = ({
 
             {/* Built World Owner expansion cottages */}
             {VILLAGE_EXPANSION_PLOTS.slice(0, builtHouses).map((b) => {
-              const bw = (b.width / 92) * 100;
-              const bh = (b.depth / 88) * 100;
+              const bw = (b.width / 96) * 100;
+              const bh = (b.depth / 122) * 100;
               return (
                 <rect
                   key={b.id}
@@ -347,6 +406,15 @@ export const Minimap: React.FC<MinimapProps> = ({
               stroke="#ecfdf5"
               strokeWidth="0.6"
             />
+          </>
+        )}
+
+        {isSpace && (
+          <>
+            <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(56,189,248,0.28)" strokeWidth="0.8" />
+            <circle cx="50" cy="50" r="22" fill="none" stroke="rgba(56,189,248,0.22)" strokeWidth="0.8" />
+            <circle cx="50" cy="50" r="10" fill="rgba(30,64,175,0.65)" stroke="#38bdf8" strokeWidth="1" />
+            <circle cx="76" cy="24" r="3.2" fill="#cbd5e1" opacity="0.85" />
           </>
         )}
 

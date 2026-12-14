@@ -22,8 +22,10 @@ import { AICompanionPanel } from '../game/future-ai/components/AICompanionPanel'
 import { CharacterChatPanel } from '../game/future-ai/components/CharacterChatPanel';
 import { useAICompanion } from '../game/future-ai/hooks/useAICompanion';
 import { useLeadershipChat } from '../game/future-ai/hooks/useLeadershipChat';
+import { leadershipAIService } from '../game/future-ai/leadership/LeadershipAIService';
 import { LeadershipCharacterId } from '../game/future-ai/types/LeadershipAITypes';
 import { GraphicsQuality } from '../game/rendering/GraphicsConfig';
+import { TechId } from '../game/technology/TechnologyTypes';
 import { PLAYER_SPAWN } from '../game/world/DungeonMapData';
 import { WeatherType } from '../game/world/weather/WeatherTypes';
 import { useGameSettings } from '../hooks/useGameSettings';
@@ -342,6 +344,52 @@ export const AppShell: React.FC = () => {
     []
   );
 
+  const handleStartTechResearch = useCallback(async (techId: TechId) => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    return engineRef.current.startTechResearch(techId);
+  }, []);
+
+  const handleStartManufacturing = useCallback(async (recipeId: string) => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    return engineRef.current.startManufacturingJob(recipeId);
+  }, []);
+
+  const handleRecruitTechStaff = useCallback(async () => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    return engineRef.current.recruitTechSpecialist();
+  }, []);
+
+  const handleApproveSpaceProgramme = useCallback(async () => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    return engineRef.current.approveSpaceProgramme();
+  }, []);
+
+  const handleApproveNextSpaceshipStage = useCallback(async () => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    return engineRef.current.approveNextSpaceshipStage();
+  }, []);
+
+  const handleAuthorizeLaunch = useCallback(async () => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    const res = await engineRef.current.authorizeSpaceLaunch();
+    if (res.ok) {
+      setVillagePanelOpen(false);
+    }
+    return res;
+  }, []);
+
+  const handleReturnFromSpace = useCallback(() => {
+    void engineRef.current?.returnFromSpaceToVillage();
+  }, []);
+
+  const handleRunLeadershipCouncil = useCallback(
+    async (topic: string) => {
+      const liveHud = engineRef.current?.getLiveHudSnapshot() ?? hud;
+      return leadershipAIService.runJointLeadershipCouncil({ topic, hud: liveHud });
+    },
+    [hud]
+  );
+
   const handleSendCompanionMessage = useCallback(
     async (text: string, fallbackHud: EngineHudSnapshot) => {
       const liveHud = engineRef.current?.getLiveHudSnapshot() ?? fallbackHud;
@@ -423,11 +471,12 @@ export const AppShell: React.FC = () => {
           onOpenSettings={() => handleOpenSettings('game')}
           onToggleChat={handleToggleCompanionChat}
           onToggleVillagePanel={handleToggleVillagePanel}
+          onReturnFromSpace={handleReturnFromSpace}
           onRequestLandscapeLock={viewport.requestLandscapeLock}
         />
       )}
 
-      {/* Phase 6 & 7 Oakridge Living Village Governance, Economy, Warehouse & Marketplace Drawer */}
+      {/* Phase 6–9 Oakridge Living Village Governance, Economy, Research & Spaceport Drawer */}
       {isReady && !errorMessage && (
         <VillageActivityPanel
           open={villagePanelOpen}
@@ -435,6 +484,7 @@ export const AppShell: React.FC = () => {
           civilization={hud.villageCivilization}
           villageState={hud.villageState}
           economy={hud.villageEconomy}
+          techSpace={hud.techSpace}
           visualHeight={viewport.visualHeight}
           visualOffsetTop={viewport.visualOffsetTop}
           compactLandscape={viewport.isCompactLandscape}
@@ -443,6 +493,13 @@ export const AppShell: React.FC = () => {
           onDispatchQuickTask={handleDispatchVillageQuickTask}
           onBuyItem={handleBuyFromMerchant}
           onSellItem={handleSellToMerchant}
+          onStartResearch={handleStartTechResearch}
+          onStartManufacturing={handleStartManufacturing}
+          onRecruitTechStaff={handleRecruitTechStaff}
+          onApproveSpaceProgramme={handleApproveSpaceProgramme}
+          onApproveNextSpaceshipStage={handleApproveNextSpaceshipStage}
+          onAuthorizeLaunch={handleAuthorizeLaunch}
+          onRunLeadershipCouncil={handleRunLeadershipCouncil}
           onOpenLeaderChat={(leader) => {
             setVillagePanelOpen(false);
             setActiveChatFolder(leader);

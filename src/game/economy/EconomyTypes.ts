@@ -1,7 +1,7 @@
 import { VillageOrderActionId } from '../future-ai/actions/VillageActionTypes';
 import { VillagerOccupation } from '../future-civilization/VillageCivilizationTypes';
 
-export type ResourceCategory = 'raw' | 'food' | 'crafted';
+export type ResourceCategory = 'raw' | 'food' | 'crafted' | 'advanced';
 
 export type ResourceId =
   // Raw materials
@@ -18,7 +18,14 @@ export type ResourceId =
   | 'iron_tools'
   | 'weapons'
   | 'building_materials'
-  | 'equipment';
+  | 'equipment'
+  // Phase 8 & 9 Advanced Manufactured Materials & Spacecraft Components
+  | 'advanced_alloys'
+  | 'electrical_components'
+  | 'energy_cells'
+  | 'engine_components'
+  | 'navigation_equipment'
+  | 'structural_parts';
 
 export interface ResourceDefinition {
   id: ResourceId;

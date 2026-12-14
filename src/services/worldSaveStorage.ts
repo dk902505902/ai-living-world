@@ -4,6 +4,7 @@ import {
   DEFAULT_VILLAGE_RESOURCES,
   SavedCivilizationState,
 } from '../game/future-civilization/VillageCivilizationTypes';
+import { SavedTechSpaceState } from '../game/technology/TechnologyTypes';
 import {
   DEFAULT_VILLAGE_DYNAMIC_STATE,
   VILLAGE_EXPANSION_PLOTS,
@@ -13,7 +14,7 @@ import {
 import { ALL_WEATHER_TYPES, WeatherType } from '../game/world/weather/WeatherTypes';
 
 export interface SavedWorldProgress {
-  version: 4;
+  version: 5;
   regionId: WorldRegionId;
   playerX: number;
   playerZ: number;
@@ -29,9 +30,11 @@ export interface SavedWorldProgress {
   villageState: VillageDynamicState;
   civilizationState?: SavedCivilizationState;
   economyState?: SavedEconomyState;
+  techSpaceState?: SavedTechSpaceState;
   savedAt: number;
 }
 
+const WORLD_SAVE_KEY_V5 = 'ai-living-world:world-save:v5';
 const WORLD_SAVE_KEY_V4 = 'ai-living-world:world-save:v4';
 const WORLD_SAVE_KEY_V3 = 'ai-living-world:world-save:v3';
 const WORLD_SAVE_KEY_V2 = 'ai-living-world:world-save:v2';
@@ -44,6 +47,8 @@ const VALID_GUARD_POSTS: VillageGuardPost[] = [
   'north_gate',
   'south_gate',
   'town_square',
+  'research_centre',
+  'launch_site',
 ];
 
 function sanitizeVillageState(raw: unknown): VillageDynamicState {
@@ -67,6 +72,11 @@ function sanitizeVillageState(raw: unknown): VillageDynamicState {
     storageAnnexBuilt: Boolean(obj.storageAnnexBuilt),
     guardPost,
     stormWatchActive: Boolean(obj.stormWatchActive),
+    scienceCentreBuilt: Boolean(obj.scienceCentreBuilt),
+    scienceCentreExpanded: Boolean(obj.scienceCentreExpanded),
+    spaceFacilityBuilt: Boolean(obj.spaceFacilityBuilt),
+    researchSecurityActive: Boolean(obj.researchSecurityActive),
+    launchSiteSecured: Boolean(obj.launchSiteSecured),
   };
 }
 
@@ -150,9 +160,66 @@ function sanitizeEconomyState(raw: unknown): SavedEconomyState | undefined {
   };
 }
 
+function sanitizeTechSpaceState(raw: unknown): SavedTechSpaceState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const stageNum =
+    typeof obj.spaceshipStage === 'number' && Number.isFinite(obj.spaceshipStage)
+      ? Math.max(0, Math.min(8, Math.floor(obj.spaceshipStage)))
+      : 0;
+  return {
+    scienceCentreBuilt: Boolean(obj.scienceCentreBuilt),
+    scienceCentreExpanded: Boolean(obj.scienceCentreExpanded),
+    spaceFacilityBuilt: Boolean(obj.spaceFacilityBuilt),
+    spaceProgrammeApproved: Boolean(obj.spaceProgrammeApproved),
+    researchSecurityActive: Boolean(obj.researchSecurityActive),
+    launchSiteSecured: Boolean(obj.launchSiteSecured),
+    recruitedTechStaffIds: Array.isArray(obj.recruitedTechStaffIds)
+      ? obj.recruitedTechStaffIds.filter((id): id is string => typeof id === 'string').slice(0, 10)
+      : [],
+    researchPoints:
+      typeof obj.researchPoints === 'number' && Number.isFinite(obj.researchPoints)
+        ? Math.max(0, obj.researchPoints)
+        : 0,
+    unlockedTechIds: Array.isArray(obj.unlockedTechIds)
+      ? (obj.unlockedTechIds.filter((id): id is string => typeof id === 'string') as SavedTechSpaceState['unlockedTechIds'])
+      : [],
+    reservedTechIds: Array.isArray(obj.reservedTechIds)
+      ? (obj.reservedTechIds.filter((id): id is string => typeof id === 'string') as SavedTechSpaceState['reservedTechIds'])
+      : [],
+    activeResearch:
+      obj.activeResearch && typeof obj.activeResearch === 'object'
+        ? (obj.activeResearch as SavedTechSpaceState['activeResearch'])
+        : null,
+    manufacturingQueue: Array.isArray(obj.manufacturingQueue)
+      ? (obj.manufacturingQueue.slice(0, 8) as SavedTechSpaceState['manufacturingQueue'])
+      : [],
+    completedManufacturingCount:
+      typeof obj.completedManufacturingCount === 'number' &&
+      Number.isFinite(obj.completedManufacturingCount)
+        ? Math.max(0, Math.floor(obj.completedManufacturingCount))
+        : 0,
+    spaceshipStage: stageNum as SavedTechSpaceState['spaceshipStage'],
+    reservedStageNumbers: Array.isArray(obj.reservedStageNumbers)
+      ? obj.reservedStageNumbers.filter((n): n is number => typeof n === 'number')
+      : [],
+    completedStageNumbers: Array.isArray(obj.completedStageNumbers)
+      ? obj.completedStageNumbers.filter((n): n is number => typeof n === 'number')
+      : [],
+    activeStageBuild:
+      obj.activeStageBuild && typeof obj.activeStageBuild === 'object'
+        ? (obj.activeStageBuild as SavedTechSpaceState['activeStageBuild'])
+        : null,
+    hasLaunchedOnce: Boolean(obj.hasLaunchedOnce),
+    recentMilestones: Array.isArray(obj.recentMilestones)
+      ? (obj.recentMilestones.slice(-20) as SavedTechSpaceState['recentMilestones'])
+      : [],
+  };
+}
+
 /**
- * Pure parser for world progress JSON (v1, v2, v3, and v4) — easily unit-tested without browser storage.
- * Gracefully upgrades v1/v2/v3 saves without erasing any existing player or village data.
+ * Pure parser for world progress JSON (v1, v2, v3, v4, and v5) — easily unit-tested without browser storage.
+ * Gracefully upgrades v1/v2/v3/v4 saves without erasing any existing player, economy, or village data.
  * Never touches IndexedDB AI API-key storage.
  */
 export function parseWorldProgressJson(raw: string | null): SavedWorldProgress | null {
@@ -163,7 +230,11 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
     };
     if (
       !parsed ||
-      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3 && parsed.version !== 4)
+      (parsed.version !== 1 &&
+        parsed.version !== 2 &&
+        parsed.version !== 3 &&
+        parsed.version !== 4 &&
+        parsed.version !== 5)
     ) {
       return null;
     }
@@ -173,7 +244,9 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
         ? 'forest'
         : parsed.regionId === 'village'
           ? 'village'
-          : 'dungeon';
+          : parsed.regionId === 'space'
+            ? 'space'
+            : 'dungeon';
 
     const weatherType: WeatherType =
       parsed.weatherType && VALID_WEATHERS.includes(parsed.weatherType)
@@ -181,7 +254,7 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
         : 'sunny';
 
     return {
-      version: 4,
+      version: 5,
       regionId,
       playerX: typeof parsed.playerX === 'number' && Number.isFinite(parsed.playerX) ? parsed.playerX : 0,
       playerZ: typeof parsed.playerZ === 'number' && Number.isFinite(parsed.playerZ) ? parsed.playerZ : 15,
@@ -214,6 +287,7 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
       villageState: sanitizeVillageState(parsed.villageState),
       civilizationState: sanitizeCivilizationState(parsed.civilizationState),
       economyState: sanitizeEconomyState(parsed.economyState),
+      techSpaceState: sanitizeTechSpaceState(parsed.techSpaceState),
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
     };
   } catch {
@@ -224,6 +298,8 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
 export function loadWorldProgress(): SavedWorldProgress | null {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
+    const rawV5 = window.localStorage.getItem(WORLD_SAVE_KEY_V5);
+    if (rawV5) return parseWorldProgressJson(rawV5);
     const rawV4 = window.localStorage.getItem(WORLD_SAVE_KEY_V4);
     if (rawV4) return parseWorldProgressJson(rawV4);
     const rawV3 = window.localStorage.getItem(WORLD_SAVE_KEY_V3);
@@ -241,14 +317,15 @@ export function saveWorldProgress(data: Omit<SavedWorldProgress, 'version' | 'sa
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     const payload: SavedWorldProgress = {
-      version: 4,
+      version: 5,
       ...data,
       villageState: sanitizeVillageState(data.villageState),
       civilizationState: sanitizeCivilizationState(data.civilizationState),
       economyState: sanitizeEconomyState(data.economyState),
+      techSpaceState: sanitizeTechSpaceState(data.techSpaceState),
       savedAt: Date.now(),
     };
-    window.localStorage.setItem(WORLD_SAVE_KEY_V4, JSON.stringify(payload));
+    window.localStorage.setItem(WORLD_SAVE_KEY_V5, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or private-mode errors gracefully
   }
@@ -257,6 +334,7 @@ export function saveWorldProgress(data: Omit<SavedWorldProgress, 'version' | 'sa
 export function clearWorldProgress(): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(WORLD_SAVE_KEY_V5);
     window.localStorage.removeItem(WORLD_SAVE_KEY_V4);
     window.localStorage.removeItem(WORLD_SAVE_KEY_V3);
     window.localStorage.removeItem(WORLD_SAVE_KEY_V2);

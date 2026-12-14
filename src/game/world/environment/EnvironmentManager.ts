@@ -9,13 +9,15 @@ import {
   SavedCivilizationState,
   VillageTask,
 } from '../../future-civilization/VillageCivilizationTypes';
+import { SavedTechSpaceState } from '../../technology/TechnologyTypes';
 import { DungeonRegion, WorldRegion } from '../regions/DungeonRegion';
 import { ForestRegion } from '../regions/ForestRegion';
+import { SpaceRegion } from '../regions/SpaceRegion';
 import {
   DEFAULT_VILLAGE_DYNAMIC_STATE,
   VillageDynamicState,
 } from '../regions/VillageMapData';
-import { VillageRegion } from '../regions/VillageRegion';
+import { TechSpaceEventNotice, VillageRegion } from '../regions/VillageRegion';
 import { OutdoorRegionAtmosphereHooks } from '../weather/WeatherManager';
 import { WeatherType } from '../weather/WeatherTypes';
 
@@ -27,13 +29,17 @@ export class EnvironmentManager {
   readonly dungeonRegion: DungeonRegion;
   private forestRegion: ForestRegion | null = null;
   private villageRegion: VillageRegion | null = null;
+  private spaceRegion: SpaceRegion | null = null;
   private activeRegionId: WorldRegionId = 'dungeon';
   private forestTracker: ResourceTracker | null = null;
   private villageTracker: ResourceTracker | null = null;
+  private spaceTracker: ResourceTracker | null = null;
   private savedVillageState: VillageDynamicState = { ...DEFAULT_VILLAGE_DYNAMIC_STATE };
   private savedCivilizationState: SavedCivilizationState | undefined;
   private savedEconomyState: SavedEconomyState | undefined;
+  private savedTechSpaceState: SavedTechSpaceState | undefined;
   private onVillageTaskCompleted: ((task: VillageTask) => void) | null = null;
+  private onTechSpaceEvent: ((event: TechSpaceEventNotice) => void) | null = null;
 
   constructor(
     private scene: THREE.Scene,
@@ -62,6 +68,9 @@ export class EnvironmentManager {
     if (this.activeRegionId === 'village' && this.villageRegion) {
       return this.villageRegion;
     }
+    if (this.activeRegionId === 'space' && this.spaceRegion) {
+      return this.spaceRegion;
+    }
     return this.dungeonRegion;
   }
 
@@ -75,6 +84,10 @@ export class EnvironmentManager {
 
   getVillageRegion(): VillageRegion | null {
     return this.villageRegion;
+  }
+
+  getSpaceRegion(): SpaceRegion | null {
+    return this.spaceRegion;
   }
 
   getVillageDynamicState(): VillageDynamicState {
@@ -117,9 +130,28 @@ export class EnvironmentManager {
     }
   }
 
+  getVillageTechSpaceState(): SavedTechSpaceState | undefined {
+    return this.villageRegion
+      ? this.villageRegion.exportTechSpaceState()
+      : this.savedTechSpaceState;
+  }
+
+  setVillageTechSpaceState(saved: SavedTechSpaceState | undefined): void {
+    this.savedTechSpaceState = saved;
+    if (this.villageRegion && saved) {
+      this.villageRegion.restoreTechSpaceState(saved);
+      this.refreshVillageColliders();
+    }
+  }
+
   setOnVillageTaskCompleted(cb: ((task: VillageTask) => void) | null): void {
     this.onVillageTaskCompleted = cb;
     this.villageRegion?.setOnTaskCompleted(cb);
+  }
+
+  setOnTechSpaceEvent(cb: ((event: TechSpaceEventNotice) => void) | null): void {
+    this.onTechSpaceEvent = cb;
+    this.villageRegion?.setOnTechSpaceEvent(cb);
   }
 
   syncVillageEnvironment(
@@ -187,11 +219,31 @@ export class EnvironmentManager {
     if (this.savedEconomyState) {
       village.restoreEconomyState(this.savedEconomyState);
     }
+    if (this.savedTechSpaceState) {
+      village.restoreTechSpaceState(this.savedTechSpaceState);
+    }
     village.setOnTaskCompleted(this.onVillageTaskCompleted);
+    village.setOnTechSpaceEvent(this.onTechSpaceEvent);
     this.villageRegion = village;
     this.scene.add(village.root);
     this.collision.registerRegionColliders('village', village.getCollisionSet());
     return village;
+  }
+
+  /**
+   * Lazily builds the Initial 3D Space Region (Low Planetary Orbit) on launch.
+   */
+  async ensureSpaceLoaded(): Promise<SpaceRegion> {
+    if (this.spaceRegion) return this.spaceRegion;
+
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+    this.spaceTracker = new ResourceTracker();
+    const space = new SpaceRegion(this.spaceTracker, this.quality);
+    this.spaceRegion = space;
+    this.scene.add(space.root);
+    this.collision.registerRegionColliders('space', space.getCollisionSet());
+    return space;
   }
 
   setDungeonExitOpen(open: boolean, instant = false): void {
@@ -212,6 +264,8 @@ export class EnvironmentManager {
       await this.ensureForestLoaded();
     } else if (regionId === 'village') {
       await this.ensureVillageLoaded();
+    } else if (regionId === 'space') {
+      await this.ensureSpaceLoaded();
     }
 
     this.activeRegionId = regionId;
@@ -223,6 +277,9 @@ export class EnvironmentManager {
     }
     if (this.villageRegion) {
       this.villageRegion.setActive(regionId === 'village', this.scene, this.quality);
+    }
+    if (this.spaceRegion) {
+      this.spaceRegion.setActive(regionId === 'space', this.scene, this.quality);
     }
 
     return this.getActiveRegion();
@@ -241,6 +298,9 @@ export class EnvironmentManager {
       this.villageRegion.applyQuality(quality, isSoftwareGl);
       this.collision.registerRegionColliders('village', this.villageRegion.getCollisionSet());
     }
+    if (this.spaceRegion) {
+      this.spaceRegion.applyQuality(quality, isSoftwareGl);
+    }
 
     this.getActiveRegion().setActive(true, this.scene, quality);
   }
@@ -256,5 +316,8 @@ export class EnvironmentManager {
     this.villageTracker?.disposeAll();
     this.villageTracker = null;
     this.villageRegion = null;
+    this.spaceTracker?.disposeAll();
+    this.spaceTracker = null;
+    this.spaceRegion = null;
   }
 }
