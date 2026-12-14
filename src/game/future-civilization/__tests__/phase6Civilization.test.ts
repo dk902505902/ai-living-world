@@ -273,7 +273,7 @@ runTest('Phase 6 order parser & v2->v3 save migration preserve all world and civ
   });
   const upgraded = parseWorldProgressJson(legacyV2);
   assert.ok(upgraded);
-  assert.equal(upgraded.version, 3);
+  assert.equal(upgraded.version, 4);
   assert.equal(upgraded.villageState.builtHouses, 2);
   assert.equal(upgraded.villageState.guardPost, 'north_gate');
 

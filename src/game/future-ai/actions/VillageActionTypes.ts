@@ -1,9 +1,12 @@
+import { ResourceCostBundle } from '../../economy/EconomyTypes';
 import { VillageGuardPost } from '../../world/regions/VillageMapData';
 import { LeadershipCharacterId } from '../types/LeadershipAITypes';
 
 export type VillageOrderActionId =
   | 'build_houses'
   | 'improve_marketplace'
+  | 'build_workshop'
+  | 'build_storage_annex'
   | 'gather_villagers'
   | 'boost_food_harvest'
   | 'prepare_trade_event'
@@ -30,6 +33,7 @@ export interface PendingVillageOrder {
   summary: string;
   params: VillageOrderParams;
   originalRequest: string;
+  resourceCost?: ResourceCostBundle;
 }
 
 export interface VillageOrderAnalysis {

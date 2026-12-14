@@ -1,4 +1,9 @@
 import {
+  formatResourceCostBundle,
+  getConstructionCostForAction,
+} from '../economy/ResourceCatalog';
+import { VillageEconomyEngine } from '../economy/VillageEconomyEngine';
+import {
   PendingVillageOrder,
   VillageActionExecutionResult,
   VillageOrderActionId,
@@ -7,6 +12,8 @@ import {
 import { LeadershipCharacterId } from '../future-ai/types/LeadershipAITypes';
 import {
   VILLAGE_EXPANSION_PLOTS,
+  VILLAGE_STORAGE_ANNEX_DEF,
+  VILLAGE_WORKSHOP_DEF,
   VILLAGER_STATIONS,
   VillageDynamicState,
 } from '../world/regions/VillageMapData';
@@ -46,6 +53,22 @@ const TASK_ACTION_SPECS: Record<VillageOrderActionId, TaskActionSpec> = {
     assignedNpcIds: ['villager_builder_1', 'villager_merchant_1'],
     defaultStationId: 'marketplace_west',
     durationSec: 12,
+  },
+  build_workshop: {
+    actionId: 'build_workshop',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_builder_1', 'villager_blacksmith_1'],
+    defaultStationId: 'builder_yard',
+    durationSec: 16,
+  },
+  build_storage_annex: {
+    actionId: 'build_storage_annex',
+    allowedLeader: 'mayor',
+    authorityLevel: 'owner_approval_required',
+    assignedNpcIds: ['villager_builder_1'],
+    defaultStationId: 'warehouse',
+    durationSec: 15,
   },
   boost_food_harvest: {
     actionId: 'boost_food_harvest',
@@ -123,6 +146,7 @@ export interface NpcPositionMap {
 export interface CoordinatorUpdateResult {
   completedTasks: VillageTask[];
   activeConstructionPlotIndex: number | null;
+  activeEconomicConstructionSite: 'workshop' | 'storage_annex' | null;
 }
 
 /**
@@ -199,6 +223,16 @@ export class VillageTaskCoordinator {
     return buildTask?.constructionPlotIndex ?? null;
   }
 
+  getActiveEconomicConstructionSite(): 'workshop' | 'storage_annex' | null {
+    const econTask = this.tasks.find(
+      (t) =>
+        (t.actionId === 'build_workshop' || t.actionId === 'build_storage_annex') &&
+        (t.status === 'assigned' || t.status === 'in_progress')
+    );
+    if (!econTask) return null;
+    return econTask.actionId === 'build_workshop' ? 'workshop' : 'storage_annex';
+  }
+
   /**
    * Resolves the physical 3D work coordinates for a given action + village state.
    */
@@ -220,6 +254,22 @@ export class VillageTaskCoordinator {
         x: plot.x,
         z: plot.z + standOffsetZ,
         constructionPlotIndex: plotIdx,
+      };
+    }
+
+    if (actionId === 'build_workshop') {
+      return {
+        stationId: VILLAGE_WORKSHOP_DEF.id,
+        x: VILLAGE_WORKSHOP_DEF.x + VILLAGE_WORKSHOP_DEF.depth * 0.5 + 1.9,
+        z: VILLAGE_WORKSHOP_DEF.z,
+      };
+    }
+
+    if (actionId === 'build_storage_annex') {
+      return {
+        stationId: VILLAGE_STORAGE_ANNEX_DEF.id,
+        x: VILLAGE_STORAGE_ANNEX_DEF.x - (VILLAGE_STORAGE_ANNEX_DEF.depth * 0.5 + 1.9),
+        z: VILLAGE_STORAGE_ANNEX_DEF.z,
       };
     }
 
@@ -259,6 +309,7 @@ export class VillageTaskCoordinator {
     day: number;
     time: string;
     ownerApproved?: boolean;
+    economy?: VillageEconomyEngine;
   }): { ok: boolean; task?: VillageTask; summary: string } {
     const spec = TASK_ACTION_SPECS[options.actionId];
     if (!spec) {
@@ -293,7 +344,7 @@ export class VillageTaskCoordinator {
       };
     }
 
-    // Validate capacity for house construction
+    // Validate capacity & already-built economic structures
     if (
       options.actionId === 'build_houses' &&
       options.villageState.builtHouses >= VILLAGE_EXPANSION_PLOTS.length
@@ -303,6 +354,15 @@ export class VillageTaskCoordinator {
         summary: `All ${VILLAGE_EXPANSION_PLOTS.length} expansion house plots are already built.`,
       };
     }
+    if (options.actionId === 'improve_marketplace' && options.villageState.marketplaceUpgraded) {
+      return { ok: false, summary: 'Oakridge Marketplace is already upgraded.' };
+    }
+    if (options.actionId === 'build_workshop' && options.villageState.workshopBuilt) {
+      return { ok: false, summary: 'Oakridge Craft Workshop is already constructed.' };
+    }
+    if (options.actionId === 'build_storage_annex' && options.villageState.storageAnnexBuilt) {
+      return { ok: false, summary: 'Warehouse Storage Annex is already constructed.' };
+    }
 
     const params = options.params ?? {};
     const target = this.resolveTaskTarget(options.actionId, params, options.villageState);
@@ -311,9 +371,28 @@ export class VillageTaskCoordinator {
     // CRITICAL AUTHORITY RULE: Major actions require explicit World Owner approval
     const canStartImmediately = options.ownerApproved === true || !requiresApproval;
     const status = canStartImmediately ? 'assigned' : 'pending_approval';
+    const taskId = makeTaskId(options.actionId);
+
+    // Phase 7: Verify & reserve real warehouse materials + treasury gold before starting construction
+    const cost = getConstructionCostForAction(options.actionId, params.addHouses ?? 1);
+    if (status === 'assigned' && cost && options.economy) {
+      const reserveRes = options.economy.reserveForTask(
+        taskId,
+        options.actionId,
+        cost,
+        options.day,
+        options.time
+      );
+      if (!reserveRes.ok) {
+        return {
+          ok: false,
+          summary: `Cannot start "${options.title}" yet. ${reserveRes.summary}`,
+        };
+      }
+    }
 
     const task: VillageTask = {
-      id: makeTaskId(options.actionId),
+      id: taskId,
       actionId: options.actionId,
       title: options.title,
       description: options.description,
@@ -341,18 +420,19 @@ export class VillageTaskCoordinator {
     this.trimHistory();
 
     if (status === 'assigned') {
+      const costNote = cost && options.economy ? ` (Reserved: ${formatResourceCostBundle(cost)})` : '';
       this.recordDecision({
         leader: options.leader,
         title: task.title,
         outcome: options.ownerApproved ? 'approved' : 'dispatched',
         day: options.day,
         time: options.time,
-        summary: `${task.assignedNpcNames.join(' & ')} assigned to execute "${task.title}".`,
+        summary: `${task.assignedNpcNames.join(' & ')} assigned to execute "${task.title}"${costNote}.`,
       });
       return {
         ok: true,
         task,
-        summary: `${task.assignedNpcNames.join(' & ')} dispatched to carry out "${task.title}". Watch them work in Oakridge Village!`,
+        summary: `${task.assignedNpcNames.join(' & ')} dispatched to carry out "${task.title}"${costNote}. Watch them work in Oakridge Village!`,
       };
     }
 
@@ -370,7 +450,8 @@ export class VillageTaskCoordinator {
     order: PendingVillageOrder,
     villageState: VillageDynamicState,
     day: number,
-    time: string
+    time: string,
+    economy?: VillageEconomyEngine
   ): VillageActionExecutionResult {
     const res = this.submitTask({
       leader: order.characterId,
@@ -382,6 +463,7 @@ export class VillageTaskCoordinator {
       day,
       time,
       ownerApproved: true,
+      economy,
     });
     return { ok: res.ok, summary: res.summary };
   }
@@ -393,12 +475,25 @@ export class VillageTaskCoordinator {
     taskId: string,
     villageState: VillageDynamicState,
     day: number,
-    time: string
+    time: string,
+    economy?: VillageEconomyEngine
   ): VillageActionExecutionResult {
     const task = this.tasks.find((t) => t.id === taskId);
     if (!task) return { ok: false, summary: 'Proposal not found.' };
     if (task.status !== 'pending_approval') {
       return { ok: false, summary: `Task "${task.title}" is not awaiting approval.` };
+    }
+
+    // Phase 7: Check & reserve real construction materials + gold on approval
+    const cost = getConstructionCostForAction(task.actionId, task.params.addHouses ?? 1);
+    if (cost && economy) {
+      const reserveRes = economy.reserveForTask(task.id, task.actionId, cost, day, time);
+      if (!reserveRes.ok) {
+        return {
+          ok: false,
+          summary: `Cannot approve "${task.title}" yet. ${reserveRes.summary}`,
+        };
+      }
     }
 
     // Re-resolve target plot in case earlier houses finished while waiting
@@ -410,31 +505,38 @@ export class VillageTaskCoordinator {
     task.status = 'assigned';
     task.progress = 0;
 
+    const costNote = cost && economy ? ` (Reserved: ${formatResourceCostBundle(cost)})` : '';
     this.recordDecision({
       leader: task.assignedBy,
       title: task.title,
       outcome: 'approved',
       day,
       time,
-      summary: `World Owner approved "${task.title}". ${task.assignedNpcNames.join(' & ')} dispatched.`,
+      summary: `World Owner approved "${task.title}"${costNote}. ${task.assignedNpcNames.join(' & ')} dispatched.`,
     });
 
     return {
       ok: true,
-      summary: `Approved "${task.title}" — ${task.assignedNpcNames.join(' & ')} are heading to the site.`,
+      summary: `Approved "${task.title}"${costNote} — ${task.assignedNpcNames.join(' & ')} are heading to the site.`,
     };
   }
 
   /**
    * Explicit World Owner rejection of a pending leader proposal.
    */
-  rejectTask(taskId: string, day: number, time: string): VillageActionExecutionResult {
+  rejectTask(
+    taskId: string,
+    day: number,
+    time: string,
+    economy?: VillageEconomyEngine
+  ): VillageActionExecutionResult {
     const task = this.tasks.find((t) => t.id === taskId);
     if (!task) return { ok: false, summary: 'Proposal not found.' };
     if (task.status !== 'pending_approval') {
       return { ok: false, summary: `Task "${task.title}" is not awaiting approval.` };
     }
 
+    economy?.releaseTaskReservation(task.id);
     task.status = 'rejected';
     task.completedAt = Date.now();
     task.resultSummary = 'Declined by the World Owner.';
@@ -465,7 +567,8 @@ export class VillageTaskCoordinator {
     weather: WeatherType,
     day: number,
     time: string,
-    averageMorale?: number
+    averageMorale?: number,
+    economy?: VillageEconomyEngine
   ): CoordinatorUpdateResult {
     const completedTasks: VillageTask[] = [];
     const WORK_RADIUS = 2.85;
@@ -496,7 +599,9 @@ export class VillageTaskCoordinator {
           task.progress = 1;
           task.status = 'completed';
           task.completedAt = Date.now();
-          task.resultSummary = this.applyCompletedTaskRewards(task, villageState);
+          // Phase 7: Idempotently finalize reserved materials & treasury gold on completion
+          economy?.finalizeTaskReservation(task.id, task.title, day, time);
+          task.resultSummary = this.applyCompletedTaskRewards(task, villageState, economy, day, time);
           completedTasks.push({ ...task });
 
           this.recordDecision({
@@ -511,9 +616,20 @@ export class VillageTaskCoordinator {
       }
     }
 
-    // Smoothly keep morale aligned with live villager well-being
+    // Smoothly keep morale & summary metrics aligned with live villager & warehouse state
     if (typeof averageMorale === 'number' && Number.isFinite(averageMorale)) {
       this.resources.morale = clampResource(this.resources.morale * 0.92 + averageMorale * 0.08);
+    }
+    if (economy) {
+      const foodTotal =
+        economy.getQuantity('wheat') +
+        economy.getQuantity('bread') +
+        economy.getQuantity('vegetables') +
+        economy.getQuantity('meat');
+      this.resources.foodStores = clampResource((foodTotal / 140) * 100);
+      this.resources.timberStock = clampResource(
+        (economy.getQuantity('wood') / Math.max(1, economy.getCapacity('wood'))) * 100
+      );
     }
 
     // Periodically allow Mayor Aldric or Commander Lyra to raise realistic contextual proposals
@@ -521,18 +637,22 @@ export class VillageTaskCoordinator {
     this.proposalCooldownSec -= dtSec;
     if (this.proposalCooldownSec <= 0) {
       this.proposalCooldownSec = 42;
-      this.maybeGenerateLeaderProposal(villageState, weather, day, time);
+      this.maybeGenerateLeaderProposal(villageState, weather, day, time, economy);
     }
 
     return {
       completedTasks,
       activeConstructionPlotIndex: this.getActiveConstructionPlotIndex(),
+      activeEconomicConstructionSite: this.getActiveEconomicConstructionSite(),
     };
   }
 
   private applyCompletedTaskRewards(
     task: VillageTask,
-    villageState: VillageDynamicState
+    villageState: VillageDynamicState,
+    economy?: VillageEconomyEngine,
+    day = 1,
+    time = '18:45'
   ): string {
     switch (task.actionId) {
       case 'build_houses': {
@@ -549,11 +669,38 @@ export class VillageTaskCoordinator {
         this.resources.morale = clampResource(this.resources.morale + 6);
         return 'Garrick and Oren finished upgrading Oakridge Marketplace with new stalls, banners, and trade goods.';
       }
+      case 'build_workshop': {
+        economy?.applyWorkshopBuilt();
+        this.resources.tradeProsperity = clampResource(this.resources.tradeProsperity + 12);
+        this.resources.morale = clampResource(this.resources.morale + 7);
+        return 'Garrick and Doran completed Oakridge Craft Workshop—blacksmithing and milling output are now boosted!';
+      }
+      case 'build_storage_annex': {
+        economy?.applyStorageAnnexUpgrade();
+        this.resources.morale = clampResource(this.resources.morale + 5);
+        return 'Garrick finished building the Warehouse Storage Annex—all Oakridge resource storage capacities expanded by +40.';
+      }
       case 'boost_food_harvest': {
         this.harvestBoostActive = true;
         this.resources.foodStores = clampResource(this.resources.foodStores + 16);
         this.resources.morale = clampResource(this.resources.morale + 4);
-        return 'Bram and Tessa completed the boosted harvest and delivered fresh grain & fruit crates to the marketplace.';
+        if (economy) {
+          economy.addToWarehouse('wheat', 6, {
+            npcName: 'Bram',
+            occupation: 'farmer',
+            day,
+            time,
+            note: 'Delivered boosted harvest grain',
+          });
+          economy.addToWarehouse('vegetables', 4, {
+            npcName: 'Tessa',
+            occupation: 'farmer',
+            day,
+            time,
+            note: 'Delivered boosted garden harvest',
+          });
+        }
+        return 'Bram and Tessa completed the boosted harvest and delivered fresh grain & vegetables to Oakridge Warehouse.';
       }
       case 'prepare_trade_event': {
         this.tradeEventActive = true;
@@ -591,7 +738,8 @@ export class VillageTaskCoordinator {
     villageState: VillageDynamicState,
     weather: WeatherType,
     day: number,
-    time: string
+    time: string,
+    economy?: VillageEconomyEngine
   ): void {
     const pendingCount = this.tasks.filter((t) => t.status === 'pending_approval').length;
     if (pendingCount >= 2) return;
@@ -616,7 +764,50 @@ export class VillageTaskCoordinator {
       return;
     }
 
-    // 2. Trade Event proposal if not yet held
+    // 2. Propose Warehouse Storage Annex if storage is getting tight
+    if (!villageState.storageAnnexBuilt && economy) {
+      const snap = economy.getSnapshot();
+      const annexCost = getConstructionCostForAction('build_storage_annex');
+      if (
+        (snap.fullResourceNames.length > 0 || snap.totalStoredUnits >= snap.totalStorageCapacity * 0.72) &&
+        annexCost &&
+        economy.canAffordCost(annexCost).ok
+      ) {
+        this.submitTask({
+          leader: 'mayor',
+          actionId: 'build_storage_annex',
+          title: 'Build Warehouse Storage Annex',
+          description: `Mayor Aldric proposes expanding Oakridge Warehouse (+40 capacity per resource). Cost: ${formatResourceCostBundle(annexCost)}.`,
+          params: {},
+          villageState,
+          day,
+          time,
+          ownerApproved: false,
+        });
+        return;
+      }
+    }
+
+    // 3. Propose Oakridge Craft Workshop when affordable
+    if (!villageState.workshopBuilt && economy) {
+      const wsCost = getConstructionCostForAction('build_workshop');
+      if (wsCost && economy.canAffordCost(wsCost).ok) {
+        this.submitTask({
+          leader: 'mayor',
+          actionId: 'build_workshop',
+          title: 'Build Oakridge Craft Workshop',
+          description: `Mayor Aldric proposes building a dedicated Craft Workshop to boost Doran's forging and Garrick's milling. Cost: ${formatResourceCostBundle(wsCost)}.`,
+          params: {},
+          villageState,
+          day,
+          time,
+          ownerApproved: false,
+        });
+        return;
+      }
+    }
+
+    // 4. Trade Event proposal if not yet held
     if (!this.tradeEventActive && this.resources.tradeProsperity < 78) {
       this.submitTask({
         leader: 'mayor',
@@ -633,14 +824,16 @@ export class VillageTaskCoordinator {
       return;
     }
 
-    // 3. New Cottage proposal when expansion plots remain
+    // 5. New Cottage proposal when expansion plots remain
     if (villageState.builtHouses < VILLAGE_EXPANSION_PLOTS.length) {
       const nextPlot = VILLAGE_EXPANSION_PLOTS[villageState.builtHouses];
+      const houseCost = getConstructionCostForAction('build_houses', 1);
+      const costLine = houseCost ? ` Cost: ${formatResourceCostBundle(houseCost)}.` : '';
       this.submitTask({
         leader: 'mayor',
         actionId: 'build_houses',
         title: `Build ${nextPlot.name}`,
-        description: `Mayor Aldric requests World Owner approval for Garrick to frame and build ${nextPlot.name} on an open expansion plot.`,
+        description: `Mayor Aldric requests World Owner approval for Garrick to frame and build ${nextPlot.name} on an open expansion plot.${costLine}`,
         params: { addHouses: 1, targetBuiltHouses: villageState.builtHouses + 1 },
         villageState,
         day,

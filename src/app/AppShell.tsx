@@ -9,8 +9,10 @@ import { DungeonGameEngine } from '../game/core/DungeonGameEngine';
 import {
   EngineHudSnapshot,
   HudNotification,
+  VillagePanelTab,
 } from '../game/core/GameStateTypes';
 import { PerformanceMetrics } from '../game/core/PerformanceMonitor';
+import { MerchantId, ResourceId } from '../game/economy/EconomyTypes';
 import {
   VillageOrderActionId,
   VillageOrderParams,
@@ -114,6 +116,7 @@ export const AppShell: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('game');
   const [activeChatFolder, setActiveChatFolder] = useState<AetherChatFolder | null>(null);
   const [villagePanelOpen, setVillagePanelOpen] = useState(false);
+  const [villagePanelTab, setVillagePanelTab] = useState<VillagePanelTab>('tasks');
   const [chatInputFocused, setChatInputFocused] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
 
@@ -187,6 +190,12 @@ export const AppShell: React.FC = () => {
       onOpenCharacterChat: (charId) => {
         setVillagePanelOpen(false);
         setActiveChatFolder(charId);
+      },
+      onOpenVillagePanel: (tab) => {
+        setActiveChatFolder(null);
+        setChatInputFocused(false);
+        setVillagePanelTab(tab);
+        setVillagePanelOpen(true);
       },
     });
 
@@ -295,6 +304,32 @@ export const AppShell: React.FC = () => {
     []
   );
 
+  const handleBuyFromMerchant = useCallback(
+    async (
+      merchantId: MerchantId,
+      resourceId: ResourceId,
+      quantity: number,
+      clientTxId: string
+    ) => {
+      if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+      return engineRef.current.buyFromVillageMerchant(merchantId, resourceId, quantity, clientTxId);
+    },
+    []
+  );
+
+  const handleSellToMerchant = useCallback(
+    async (
+      merchantId: MerchantId,
+      resourceId: ResourceId,
+      quantity: number,
+      clientTxId: string
+    ) => {
+      if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+      return engineRef.current.sellToVillageMerchant(merchantId, resourceId, quantity, clientTxId);
+    },
+    []
+  );
+
   const handleSendCompanionMessage = useCallback(
     async (text: string, fallbackHud: EngineHudSnapshot) => {
       const liveHud = engineRef.current?.getLiveHudSnapshot() ?? fallbackHud;
@@ -378,18 +413,22 @@ export const AppShell: React.FC = () => {
         />
       )}
 
-      {/* Phase 6 Oakridge Living Village Activity & World Owner Governance Drawer */}
+      {/* Phase 6 & 7 Oakridge Living Village Governance, Economy, Warehouse & Marketplace Drawer */}
       {isReady && !errorMessage && (
         <VillageActivityPanel
           open={villagePanelOpen}
+          initialTab={villagePanelTab}
           civilization={hud.villageCivilization}
           villageState={hud.villageState}
+          economy={hud.villageEconomy}
           visualHeight={viewport.visualHeight}
           visualOffsetTop={viewport.visualOffsetTop}
           compactLandscape={viewport.isCompactLandscape}
           onApproveTask={handleApproveVillageTask}
           onRejectTask={handleRejectVillageTask}
           onDispatchQuickTask={handleDispatchVillageQuickTask}
+          onBuyItem={handleBuyFromMerchant}
+          onSellItem={handleSellToMerchant}
           onOpenLeaderChat={(leader) => {
             setVillagePanelOpen(false);
             setActiveChatFolder(leader);

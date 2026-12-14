@@ -6,6 +6,8 @@ export type VillageGuardPost = 'standard' | 'north_gate' | 'south_gate' | 'town_
 export interface VillageDynamicState {
   builtHouses: number;
   marketplaceUpgraded: boolean;
+  workshopBuilt: boolean;
+  storageAnnexBuilt: boolean;
   guardPost: VillageGuardPost;
   stormWatchActive: boolean;
 }
@@ -13,6 +15,8 @@ export interface VillageDynamicState {
 export const DEFAULT_VILLAGE_DYNAMIC_STATE: VillageDynamicState = {
   builtHouses: 0,
   marketplaceUpgraded: false,
+  workshopBuilt: false,
+  storageAnnexBuilt: false,
   guardPost: 'standard',
   stormWatchActive: false,
 };
@@ -24,7 +28,15 @@ export interface VillageLandmarkInfo {
   x: number;
   z: number;
   radius: number;
-  kind: 'square' | 'town_hall' | 'commander_hq' | 'market' | 'blacksmith' | 'gate' | 'gathering';
+  kind:
+    | 'square'
+    | 'town_hall'
+    | 'commander_hq'
+    | 'market'
+    | 'blacksmith'
+    | 'warehouse'
+    | 'gate'
+    | 'gathering';
 }
 
 export interface VillageBuildingDef {
@@ -118,6 +130,15 @@ export const VILLAGE_LANDMARKS: VillageLandmarkInfo[] = [
     z: 18,
     radius: 9.5,
     kind: 'blacksmith',
+  },
+  {
+    id: 'warehouse',
+    name: 'Oakridge Village Warehouse',
+    subtitle: 'Central Resource Depot & Granary',
+    x: 21.5,
+    z: 9.2,
+    radius: 8.5,
+    kind: 'warehouse',
   },
   {
     id: 'gathering_green',
@@ -358,6 +379,57 @@ export const VILLAGE_EXPANSION_PLOTS: VillageBuildingDef[] = [
   },
 ];
 
+/**
+ * Phase 7 Economic Buildings:
+ * - Always-visible Oakridge Village Warehouse (east side, clear of Commander HQ, terraces & cottages)
+ * - World Owner-constructible Oakridge Craft Workshop (west side between Marketplace & Blacksmith)
+ * - World Owner-constructible Warehouse Storage Annex (southeast expansion depot)
+ */
+export const VILLAGE_WAREHOUSE_DEF: VillageBuildingDef = {
+  id: 'bldg_village_warehouse',
+  name: 'Oakridge Village Warehouse',
+  x: 22.5,
+  z: 9.2,
+  width: 7.2,
+  depth: 5.4,
+  wallHeight: 4.2,
+  roofHeight: 2.9,
+  rotationY: -Math.PI / 2,
+  style: 'blacksmith',
+  roofColor: 0x5c3e2e,
+  wallTint: 0xe6d7be,
+};
+
+export const VILLAGE_WORKSHOP_DEF: VillageBuildingDef = {
+  id: 'bldg_craft_workshop',
+  name: 'Oakridge Craft Workshop',
+  x: -26.5,
+  z: 10.2,
+  width: 6.4,
+  depth: 5.0,
+  wallHeight: 3.9,
+  roofHeight: 2.7,
+  rotationY: Math.PI / 2,
+  style: 'blacksmith',
+  roofColor: 0x6d3b2f,
+  wallTint: 0xeadec8,
+};
+
+export const VILLAGE_STORAGE_ANNEX_DEF: VillageBuildingDef = {
+  id: 'bldg_storage_annex',
+  name: 'Warehouse Storage Annex',
+  x: 22.5,
+  z: 22.8,
+  width: 6.2,
+  depth: 4.8,
+  wallHeight: 3.8,
+  roofHeight: 2.6,
+  rotationY: -Math.PI / 2,
+  style: 'house',
+  roofColor: 0x4b586e,
+  wallTint: 0xe8dec9,
+};
+
 export const VILLAGE_INTERACTABLES: InteractableDef[] = [
   {
     id: 'village_south_gate',
@@ -386,6 +458,34 @@ export const VILLAGE_INTERACTABLES: InteractableDef[] = [
     interactRange: 2.8,
     isRelic: false,
   },
+  {
+    id: 'village_warehouse_door',
+    type: 'chest',
+    title: 'Oakridge Village Warehouse',
+    actionLabel: 'Inspect Warehouse',
+    discoveredText:
+      'Opening the Oakridge Village Warehouse ledger to inspect stored raw materials, food reserves, crafted goods, and recent citizen deliveries.',
+    x: 18.6,
+    z: 9.2,
+    rotationY: -Math.PI / 2,
+    radius: 0.55,
+    interactRange: 3.4,
+    isRelic: false,
+  },
+  {
+    id: 'village_marketplace_board',
+    type: 'pedestal',
+    title: 'Marketplace Trade Board',
+    actionLabel: 'Open Market',
+    discoveredText:
+      'Inspecting Oakridge Marketplace merchant stalls, dynamic supply-and-demand prices, and live trading ledgers.',
+    x: -17.6,
+    z: -1.0,
+    rotationY: Math.PI / 2,
+    radius: 0.48,
+    interactRange: 3.4,
+    isRelic: false,
+  },
 ];
 
 export const VILLAGER_STATIONS: Record<string, VillagerStation> = {
@@ -403,6 +503,7 @@ export const VILLAGER_STATIONS: Record<string, VillagerStation> = {
   gathering_well: { id: 'gathering_well', label: 'Gathering Well', x: 16.0, z: 18.2, facingYaw: -0.9 },
   farm_plot: { id: 'farm_plot', label: 'Village Garden', x: -12.0, z: 26.5, facingYaw: 0.5 },
   builder_yard: { id: 'builder_yard', label: 'Timber Yard', x: 13.5, z: -18.5, facingYaw: -0.7 },
+  warehouse: { id: 'warehouse', label: 'Village Warehouse', x: 17.8, z: 9.2, facingYaw: Math.PI / 2 },
 };
 
 /**

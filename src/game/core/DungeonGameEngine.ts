@@ -23,6 +23,7 @@ import { DayNightManager } from '../world/time/DayNightManager';
 import { WorldTransitionManager } from '../world/transitions/WorldTransitionManager';
 import { WeatherManager } from '../world/weather/WeatherManager';
 import { WeatherType } from '../world/weather/WeatherTypes';
+import { EconomyTradeResult, MerchantId, ResourceId } from '../economy/EconomyTypes';
 import {
   PendingVillageOrder,
   VillageActionExecutionResult,
@@ -264,6 +265,7 @@ export class DungeonGameEngine {
     this.weatherManager.setAutoCycleEnabled(saved.weatherAutoCycle);
     this.envManager.setVillageDynamicState(saved.villageState);
     this.envManager.setVillageCivilizationState(saved.civilizationState);
+    this.envManager.setVillageEconomyState(saved.economyState);
 
     if (saved.dungeonExitOpen || saved.regionId !== 'dungeon') {
       this.envManager.setDungeonExitOpen(true, true);
@@ -327,6 +329,7 @@ export class DungeonGameEngine {
       weatherAutoCycle: weatherSnap.autoCycleEnabled,
       villageState: this.envManager.getVillageDynamicState(),
       civilizationState: this.envManager.getVillageCivilizationState(),
+      economyState: this.envManager.getVillageEconomyState(),
     });
   }
 
@@ -444,6 +447,44 @@ export class DungeonGameEngine {
     return res;
   }
 
+  async buyFromVillageMerchant(
+    merchantId: MerchantId,
+    resourceId: ResourceId,
+    quantity: number,
+    clientTxId?: string
+  ): Promise<EconomyTradeResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.buyFromMerchant(merchantId, resourceId, quantity, clientTxId);
+    if (res.ok) {
+      this.audioSynth.playInteractChime('relic');
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async sellToVillageMerchant(
+    merchantId: MerchantId,
+    resourceId: ResourceId,
+    quantity: number,
+    clientTxId?: string
+  ): Promise<EconomyTradeResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.sellToMerchant(merchantId, resourceId, quantity, clientTxId);
+    if (res.ok) {
+      this.audioSynth.playInteractChime('flame');
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
   setInputBlocked(blocked: boolean): void {
     this.inputBlocked = blocked;
     this.inputManager?.setInputBlocked(blocked);
@@ -495,7 +536,19 @@ export class DungeonGameEngine {
       return;
     }
 
-    // 2. Autonomous Living Villagers — contextual zero-API greeting
+    // 2. Phase 7 Economic 3D Interactables — Warehouse & Marketplace Trade Board
+    if (prompt.id === 'village_warehouse_door') {
+      this.audioSynth.playInteractChime('relic');
+      this.callbacks.onOpenVillagePanel?.('economy');
+      return;
+    }
+    if (prompt.id === 'village_marketplace_board') {
+      this.audioSynth.playInteractChime('relic');
+      this.callbacks.onOpenVillagePanel?.('market');
+      return;
+    }
+
+    // 3. Autonomous Living Villagers — contextual zero-API greeting
     if (prompt.id.startsWith('villager_')) {
       const village = this.envManager.getVillageRegion();
       const greeting = village?.triggerVillagerGreeting(prompt.id);
@@ -754,6 +807,7 @@ export class DungeonGameEngine {
       villageSummary: village?.getPopulationSummary(),
       villageState: this.envManager.getVillageDynamicState(),
       villageCivilization: village?.getCivilizationSnapshot(),
+      villageEconomy: village?.getEconomySnapshot(),
     };
   }
 

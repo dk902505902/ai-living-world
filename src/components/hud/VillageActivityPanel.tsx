@@ -1,16 +1,34 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   ClipboardList,
+  Coins,
   Crown,
   Hammer,
   MessageCircle,
+  Package,
   Shield,
   Sparkles,
+  Store,
   Users,
+  Warehouse,
   Wheat,
   X,
 } from 'lucide-react';
+import { VillagePanelTab } from '../../game/core/GameStateTypes';
+import {
+  EconomySnapshot,
+  EconomyTradeResult,
+  MerchantId,
+  ResourceCategory,
+  ResourceId,
+} from '../../game/economy/EconomyTypes';
+import {
+  BASE_CONSTRUCTION_COSTS,
+  formatResourceCostBundle,
+  getConstructionCostForAction,
+  RESOURCE_BY_ID,
+} from '../../game/economy/ResourceCatalog';
 import {
   VillageActionExecutionResult,
   VillageOrderActionId,
@@ -26,8 +44,10 @@ import {
 
 interface VillageActivityPanelProps {
   open: boolean;
+  initialTab?: VillagePanelTab;
   civilization?: VillageCivilizationSnapshot;
   villageState?: VillageDynamicState;
+  economy?: EconomySnapshot;
   visualHeight: number;
   visualOffsetTop: number;
   compactLandscape: boolean;
@@ -40,11 +60,21 @@ interface VillageActivityPanelProps {
     description: string;
     params?: VillageOrderParams;
   }) => Promise<VillageActionExecutionResult>;
+  onBuyItem: (
+    merchantId: MerchantId,
+    resourceId: ResourceId,
+    quantity: number,
+    clientTxId: string
+  ) => Promise<EconomyTradeResult>;
+  onSellItem: (
+    merchantId: MerchantId,
+    resourceId: ResourceId,
+    quantity: number,
+    clientTxId: string
+  ) => Promise<EconomyTradeResult>;
   onOpenLeaderChat: (leader: LeadershipCharacterId) => void;
   onClose: () => void;
 }
-
-type InspectorTab = 'tasks' | 'villagers' | 'chronicle';
 
 const ROLE_LABELS: Record<string, string> = {
   farmer: 'Farmer',
@@ -55,33 +85,52 @@ const ROLE_LABELS: Record<string, string> = {
   villager: 'Villager',
 };
 
+const CATEGORY_ORDER: Array<{ id: ResourceCategory; label: string }> = [
+  { id: 'food', label: 'Food Reserves' },
+  { id: 'raw', label: 'Raw Materials' },
+  { id: 'crafted', label: 'Crafted Goods' },
+];
+
 /**
- * Compact mobile-landscape Village Activity & World Owner Governance drawer.
- * Displays live Oakridge schedules, villager needs, active physical task progress,
- * pending Mayor/Commander proposals requiring World Owner approval, and social events.
+ * Compact mobile-landscape Village Governance, Economy, Warehouse & Marketplace drawer.
+ * Displays live Oakridge schedules, resource production/consumption, warehouse storage,
+ * merchant trading stalls with dynamic pricing, and World Owner construction approvals.
  */
 export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
   open,
+  initialTab = 'tasks',
   civilization,
   villageState,
+  economy,
   visualHeight,
   visualOffsetTop,
   compactLandscape,
   onApproveTask,
   onRejectTask,
   onDispatchQuickTask,
+  onBuyItem,
+  onSellItem,
   onOpenLeaderChat,
   onClose,
 }) => {
-  const [tab, setTab] = useState<InspectorTab>('tasks');
+  const [tab, setTab] = useState<VillagePanelTab>(initialTab);
+  const [selectedMerchantId, setSelectedMerchantId] = useState<MerchantId>('merchant_oren');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    }
+  }, [open, initialTab]);
 
   if (!open) return null;
 
   const builtHouses = villageState?.builtHouses ?? 0;
   const maxHouses = VILLAGE_EXPANSION_PLOTS.length;
   const canBuildMore = builtHouses < maxHouses;
+  const workshopBuilt = Boolean(villageState?.workshopBuilt || economy?.workshopBuilt);
+  const storageAnnexBuilt = Boolean(villageState?.storageAnnexBuilt || economy?.storageAnnexBuilt);
 
   const handleApprove = async (taskId: string) => {
     setBusyId(taskId);
@@ -113,9 +162,34 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
     setBusyId(null);
   };
 
+  const handleTrade = async (
+    side: 'buy' | 'sell',
+    merchantId: MerchantId,
+    resourceId: ResourceId,
+    quantity = 1
+  ) => {
+    const txId = `${side}-${merchantId}-${resourceId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setBusyId(`${side}-${resourceId}`);
+    const res =
+      side === 'buy'
+        ? await onBuyItem(merchantId, resourceId, quantity, txId)
+        : await onSellItem(merchantId, resourceId, quantity, txId);
+    setFeedback(res.summary);
+    setBusyId(null);
+  };
+
+  const activeMerchant =
+    economy?.merchants.find((m) => m.id === selectedMerchantId) ?? economy?.merchants[0];
+
+  const playerHeldEntries = economy
+    ? (Object.entries(economy.playerInventory.items) as Array<[ResourceId, number]>).filter(
+        ([, qty]) => qty > 0
+      )
+    : [];
+
   return (
     <aside
-      aria-label="Oakridge Village Activity and Governance"
+      aria-label="Oakridge Village Economy and Governance"
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         e.stopPropagation();
@@ -128,12 +202,12 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
         paddingRight: 'env(safe-area-inset-right, 0px)',
         paddingBottom: 'env(safe-area-inset-bottom, 0px)',
       }}
-      className="fixed right-0 z-30 flex flex-col w-[min(430px,95vw)] sm:w-[420px] bg-[#0b0e1d]/96 border-l border-amber-300/35 shadow-2xl overflow-hidden"
+      className="fixed right-0 z-30 flex flex-col w-[min(450px,96vw)] sm:w-[440px] bg-[#0b0e1d]/96 border-l border-amber-300/35 shadow-2xl overflow-hidden"
     >
       {/* Header */}
       <div
         className={`flex items-center justify-between gap-2 border-b border-white/10 bg-[#12172c] shrink-0 ${
-          compactLandscape ? 'px-3 py-2' : 'px-3.5 py-2.5'
+          compactLandscape ? 'px-3 py-1.5' : 'px-3.5 py-2.5'
         }`}
       >
         <div className="min-w-0">
@@ -141,9 +215,11 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
             Oakridge Living Village
           </h2>
           <p className="text-[11px] text-slate-300/85 truncate">
-            {civilization
-              ? `${formatScheduleBlockLabel(civilization.scheduleBlock)} · ${civilization.villagers.length} active citizens`
-              : 'Enter Oakridge Village to inspect live simulation'}
+            {civilization && economy
+              ? `${formatScheduleBlockLabel(civilization.scheduleBlock)} · Treasury ${economy.treasuryGold}g · You ${economy.playerInventory.gold}g`
+              : civilization
+                ? `${formatScheduleBlockLabel(civilization.scheduleBlock)} · ${civilization.villagers.length} active citizens`
+                : 'Enter Oakridge Village to inspect live economy'}
           </p>
         </div>
 
@@ -169,7 +245,7 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close village activity panel"
+            aria-label="Close village panel"
             className="h-9 w-9 rounded-lg flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10"
           >
             <X className="w-4 h-4" />
@@ -177,42 +253,22 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
         </div>
       </div>
 
-      {/* Live Village Metrics Strip */}
-      {civilization && (
-        <div className="grid grid-cols-5 gap-1.5 px-3 py-2 border-b border-white/10 bg-[#0e1326] shrink-0 text-center">
-          {[
-            { label: 'Food', val: civilization.resources.foodStores, color: 'bg-emerald-400' },
-            { label: 'Timber', val: civilization.resources.timberStock, color: 'bg-amber-400' },
-            { label: 'Trade', val: civilization.resources.tradeProsperity, color: 'bg-yellow-300' },
-            { label: 'Defense', val: civilization.resources.securityRating, color: 'bg-rose-400' },
-            { label: 'Morale', val: civilization.resources.morale, color: 'bg-sky-400' },
-          ].map((m) => (
-            <div key={m.label} className="space-y-0.5">
-              <div className="text-[10px] text-slate-400">{m.label}</div>
-              <div className="font-mono-num text-[11px] font-semibold text-amber-50">{m.val}</div>
-              <div className="h-1 rounded-full bg-slate-800 overflow-hidden">
-                <div className={`h-full ${m.color}`} style={{ width: `${m.val}%` }} />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Navigation Tabs */}
-      <div className="grid grid-cols-3 gap-1.5 px-3 py-2 border-b border-white/10 bg-[#0d1122] shrink-0">
+      {/* Navigation Tabs (Compact 5-Tab Bar for Landscape Mobile) */}
+      <div className="grid grid-cols-5 gap-1 px-2.5 py-1.5 border-b border-white/10 bg-[#0d1122] shrink-0">
         {(
           [
             {
               id: 'tasks',
-              label: `Orders${
+              label:
                 civilization && civilization.pendingProposals.length > 0
-                  ? ` (${civilization.pendingProposals.length})`
-                  : ''
-              }`,
+                  ? `Orders(${civilization.pendingProposals.length})`
+                  : 'Orders',
               icon: ClipboardList,
             },
-            { id: 'villagers', label: 'Villagers', icon: Users },
-            { id: 'chronicle', label: 'Chronicle', icon: MessageCircle },
+            { id: 'economy', label: 'Depot', icon: Warehouse },
+            { id: 'market', label: 'Market', icon: Store },
+            { id: 'villagers', label: 'Citizens', icon: Users },
+            { id: 'chronicle', label: 'Log', icon: MessageCircle },
           ] as const
         ).map((item) => {
           const Icon = item.icon;
@@ -222,7 +278,7 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`min-h-[34px] rounded-lg border px-2 py-1 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors ${
+              className={`min-h-[34px] rounded-lg border px-1 py-1 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
                 active
                   ? 'bg-amber-500/20 border-amber-300/60 text-amber-100'
                   : 'bg-[#12172c] border-white/10 text-slate-300 hover:text-white'
@@ -236,7 +292,7 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
       </div>
 
       {/* Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-2.5 space-y-3">
         {feedback && (
           <div className="rounded-lg bg-cyan-500/12 border border-cyan-300/35 px-3 py-2 text-[11.5px] text-cyan-100 flex items-start justify-between gap-2">
             <span>{feedback}</span>
@@ -251,63 +307,72 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
           </div>
         )}
 
-        {!civilization ? (
+        {!civilization || !economy ? (
           <p className="text-xs text-slate-300 leading-relaxed">
-            Travel north from Whispering Forest into Oakridge Village to observe autonomous
-            villager schedules, social interactions, and leadership projects.
+            Travel north from Whispering Forest into Oakridge Village to inspect the Village
+            Warehouse, trade at Marketplace stalls, and approve construction projects.
           </p>
         ) : tab === 'tasks' ? (
           <>
             {/* Pending World Owner Approvals */}
             <section className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h3 className="text-[11px] uppercase tracking-wider font-semibold text-amber-300">
-                  World Owner Approvals ({civilization.pendingProposals.length})
-                </h3>
-              </div>
+              <h3 className="text-[11px] uppercase tracking-wider font-semibold text-amber-300">
+                World Owner Approvals ({civilization.pendingProposals.length})
+              </h3>
 
               {civilization.pendingProposals.length === 0 ? (
                 <p className="text-[11.5px] text-slate-400">
-                  No major proposals waiting right now. Leaders never execute major projects without
-                  your approval.
+                  No major proposals waiting right now. Leaders require your explicit approval and
+                  sufficient warehouse materials before building.
                 </p>
               ) : (
-                civilization.pendingProposals.map((proposal) => (
-                  <div
-                    key={proposal.id}
-                    className="rounded-xl bg-amber-500/10 border border-amber-300/40 p-2.5 space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-amber-50">{proposal.title}</span>
-                      <span className="text-[10px] uppercase tracking-wider text-amber-300 shrink-0">
-                        {proposal.assignedBy === 'mayor' ? 'Mayor Aldric' : 'Cmdr Lyra'}
-                      </span>
+                civilization.pendingProposals.map((proposal) => {
+                  const cost = getConstructionCostForAction(
+                    proposal.actionId,
+                    proposal.params.addHouses ?? 1
+                  );
+                  return (
+                    <div
+                      key={proposal.id}
+                      className="rounded-xl bg-amber-500/10 border border-amber-300/40 p-2.5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-amber-50">{proposal.title}</span>
+                        <span className="text-[10px] uppercase tracking-wider text-amber-300 shrink-0">
+                          {proposal.assignedBy === 'mayor' ? 'Mayor Aldric' : 'Cmdr Lyra'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-200 leading-snug">{proposal.description}</p>
+                      {cost && (
+                        <p className="text-[10.5px] font-mono-num text-amber-200">
+                          Required: {formatResourceCostBundle(cost)}
+                        </p>
+                      )}
+                      <p className="text-[10.5px] text-slate-400">
+                        Workers: {proposal.assignedNpcNames.join(' & ')}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={busyId === proposal.id}
+                          onClick={() => void handleApprove(proposal.id)}
+                          className="min-h-[34px] flex-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b0d17] text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === proposal.id}
+                          onClick={() => void handleReject(proposal.id)}
+                          className="min-h-[34px] px-3 rounded-lg bg-[#161c33] hover:bg-[#1e2645] border border-white/15 text-xs text-slate-200 disabled:opacity-50"
+                        >
+                          Reject
+                        </button>
+                      </div>
                     </div>
-                    <p className="text-[11px] text-slate-200 leading-snug">{proposal.description}</p>
-                    <p className="text-[10.5px] text-slate-400">
-                      Assigned workers: {proposal.assignedNpcNames.join(' & ')}
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={busyId === proposal.id}
-                        onClick={() => void handleApprove(proposal.id)}
-                        className="min-h-[34px] flex-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b0d17] text-xs font-semibold flex items-center justify-center gap-1 disabled:opacity-50"
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        Approve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === proposal.id}
-                        onClick={() => void handleReject(proposal.id)}
-                        className="min-h-[34px] px-3 rounded-lg bg-[#161c33] hover:bg-[#1e2645] border border-white/15 text-xs text-slate-200 disabled:opacity-50"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </section>
 
@@ -318,8 +383,7 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
               </h3>
               {civilization.activeTasks.length === 0 ? (
                 <p className="text-[11.5px] text-slate-400">
-                  Citizens are following their daily schedules. Assign a directive below or speak
-                  with Mayor Aldric / Commander Lyra.
+                  Citizens are producing resources and tending stalls on their daily schedules.
                 </p>
               ) : (
                 civilization.activeTasks.map((task) => {
@@ -350,7 +414,7 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
               )}
             </section>
 
-            {/* Direct World Owner Task Dispatch */}
+            {/* Direct World Owner Construction & Village Orders */}
             <section className="space-y-2">
               <h3 className="text-[11px] uppercase tracking-wider font-semibold text-slate-300">
                 World Owner Quick Orders
@@ -364,13 +428,14 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
                       leader: 'mayor',
                       actionId: 'boost_food_harvest',
                       title: 'Boost Village Food Harvest',
-                      description: 'Bram and Tessa harvest extra crops and deliver crates to market.',
+                      description:
+                        'Bram and Tessa harvest extra crops and deliver grain & vegetables to Warehouse.',
                     })
                   }
-                  className="min-h-[40px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-emerald-400/30 px-2.5 py-1.5 text-left text-[11px] text-emerald-100 flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[42px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-emerald-400/30 px-2.5 py-1.5 text-left text-[11px] text-emerald-100 flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Wheat className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                  <span>Boost Harvest</span>
+                  <span className="leading-tight">Boost Harvest</span>
                 </button>
 
                 <button
@@ -384,10 +449,10 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
                       description: 'Oren and Mira decorate the marketplace for a village trade event.',
                     })
                   }
-                  className="min-h-[40px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-amber-300/30 px-2.5 py-1.5 text-left text-[11px] text-amber-100 flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[42px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-amber-300/30 px-2.5 py-1.5 text-left text-[11px] text-amber-100 flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span>Trade Fair</span>
+                  <span className="leading-tight">Trade Fair</span>
                 </button>
 
                 <button
@@ -402,11 +467,64 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
                       params: { addHouses: 1, targetBuiltHouses: builtHouses + 1 },
                     })
                   }
-                  className="min-h-[40px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-amber-300/30 px-2.5 py-1.5 text-left text-[11px] text-amber-100 flex items-center gap-1.5 disabled:opacity-45"
+                  className="min-h-[46px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-amber-300/30 px-2.5 py-1.5 text-left text-[11px] text-amber-100 flex flex-col justify-center disabled:opacity-45"
                 >
-                  <Hammer className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <span>
-                    Build Cottage ({builtHouses}/{maxHouses})
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Hammer className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    Cottage ({builtHouses}/{maxHouses})
+                  </span>
+                  <span className="text-[9.5px] font-mono-num text-slate-400 truncate mt-0.5">
+                    {formatResourceCostBundle(BASE_CONSTRUCTION_COSTS.build_houses)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyId !== null || workshopBuilt}
+                  onClick={() =>
+                    void handleQuickOrder('workshop', {
+                      leader: 'mayor',
+                      actionId: 'build_workshop',
+                      title: 'Build Oakridge Craft Workshop',
+                      description:
+                        'Garrick and Doran build a Craft Workshop boosting smithy and milling output.',
+                    })
+                  }
+                  className="min-h-[46px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-orange-300/35 px-2.5 py-1.5 text-left text-[11px] text-orange-100 flex flex-col justify-center disabled:opacity-45"
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Hammer className="w-3.5 h-3.5 text-orange-300 shrink-0" />
+                    {workshopBuilt ? 'Workshop Built' : 'Craft Workshop'}
+                  </span>
+                  <span className="text-[9.5px] font-mono-num text-slate-400 truncate mt-0.5">
+                    {workshopBuilt
+                      ? '+Boosted Crafting'
+                      : formatResourceCostBundle(BASE_CONSTRUCTION_COSTS.build_workshop)}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyId !== null || storageAnnexBuilt}
+                  onClick={() =>
+                    void handleQuickOrder('annex', {
+                      leader: 'mayor',
+                      actionId: 'build_storage_annex',
+                      title: 'Build Warehouse Storage Annex',
+                      description:
+                        'Garrick expands Oakridge Warehouse storage by +40 units per resource.',
+                    })
+                  }
+                  className="min-h-[46px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-sky-300/35 px-2.5 py-1.5 text-left text-[11px] text-sky-100 flex flex-col justify-center disabled:opacity-45"
+                >
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <Warehouse className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    {storageAnnexBuilt ? 'Annex Built' : 'Storage Annex'}
+                  </span>
+                  <span className="text-[9.5px] font-mono-num text-slate-400 truncate mt-0.5">
+                    {storageAnnexBuilt
+                      ? '+40 Capacity Active'
+                      : formatResourceCostBundle(BASE_CONSTRUCTION_COSTS.build_storage_annex)}
                   </span>
                 </button>
 
@@ -421,10 +539,10 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
                       description: 'Guard Henrik and Guard Freya inspect gates and perimeter readiness.',
                     })
                   }
-                  className="min-h-[40px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-rose-400/30 px-2.5 py-1.5 text-left text-[11px] text-rose-100 flex items-center gap-1.5 disabled:opacity-50"
+                  className="min-h-[46px] rounded-lg bg-[#151c33] hover:bg-[#1c2544] border border-rose-400/30 px-2.5 py-1.5 text-left text-[11px] text-rose-100 flex items-center gap-1.5 disabled:opacity-50"
                 >
                   <Shield className="w-3.5 h-3.5 text-rose-300 shrink-0" />
-                  <span>Security Sweep</span>
+                  <span className="leading-tight">Security Sweep</span>
                 </button>
               </div>
             </section>
@@ -433,11 +551,11 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
             {civilization.completedTasks.length > 0 && (
               <section className="space-y-1.5">
                 <h3 className="text-[11px] uppercase tracking-wider font-semibold text-emerald-300">
-                  Completed Village Works ({civilization.completedTasks.length})
+                  Completed Works ({civilization.completedTasks.length})
                 </h3>
                 <ul className="space-y-1.5">
                   {civilization.completedTasks
-                    .slice(-5)
+                    .slice(-4)
                     .reverse()
                     .map((t) => (
                       <li
@@ -454,6 +572,321 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
               </section>
             )}
           </>
+        ) : tab === 'economy' ? (
+          <div className="space-y-3">
+            {/* Treasury & Warehouse Capacity Header */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <div className="rounded-xl bg-[#121830] border border-amber-300/30 p-2">
+                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <Coins className="w-3 h-3 text-amber-300" />
+                  Treasury
+                </div>
+                <div className="font-mono-num text-sm font-semibold text-amber-200 mt-0.5">
+                  {economy.treasuryGold}g
+                </div>
+                {economy.reservedGold > 0 && (
+                  <div className="text-[9.5px] text-amber-300/80 font-mono-num">
+                    {economy.availableGold}g free
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl bg-[#121830] border border-emerald-300/25 p-2">
+                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <Wheat className="w-3 h-3 text-emerald-300" />
+                  Total Food
+                </div>
+                <div className="font-mono-num text-sm font-semibold text-emerald-200 mt-0.5">
+                  {economy.totalFoodUnits}
+                </div>
+                <div className="text-[9.5px] text-slate-400">4 food goods</div>
+              </div>
+
+              <div className="rounded-xl bg-[#121830] border border-sky-300/25 p-2">
+                <div className="text-[10px] text-slate-400 flex items-center gap-1">
+                  <Warehouse className="w-3 h-3 text-sky-300" />
+                  Depot Lv.{economy.warehouseLevel}
+                </div>
+                <div className="font-mono-num text-sm font-semibold text-sky-200 mt-0.5">
+                  {economy.totalStoredUnits}/{economy.totalStorageCapacity}
+                </div>
+                <div className="h-1 rounded-full bg-slate-800 overflow-hidden mt-1">
+                  <div
+                    className="h-full bg-sky-400"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.round(
+                          (economy.totalStoredUnits / Math.max(1, economy.totalStorageCapacity)) * 100
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Shortage / Full Storage Alerts */}
+            {(economy.lowResourceNames.length > 0 || economy.fullResourceNames.length > 0) && (
+              <div className="rounded-lg bg-[#141a31] border border-white/10 px-2.5 py-2 text-[11px] space-y-1">
+                {economy.lowResourceNames.length > 0 && (
+                  <p className="text-rose-300">
+                    Low supply: <span className="text-rose-100">{economy.lowResourceNames.join(', ')}</span>
+                  </p>
+                )}
+                {economy.fullResourceNames.length > 0 && (
+                  <p className="text-amber-300">
+                    Storage full:{' '}
+                    <span className="text-amber-100">{economy.fullResourceNames.join(', ')}</span>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Categorized 12-Resource Warehouse Stock */}
+            {CATEGORY_ORDER.map((cat) => {
+              const items = economy.resources.filter((r) => r.category === cat.id);
+              return (
+                <section key={cat.id} className="space-y-1.5">
+                  <h3 className="text-[11px] uppercase tracking-wider font-semibold text-amber-200/90">
+                    {cat.label}
+                  </h3>
+                  <div className="space-y-1">
+                    {items.map((r) => {
+                      const pct = Math.min(100, Math.round((r.quantity / Math.max(1, r.capacity)) * 100));
+                      return (
+                        <div
+                          key={r.id}
+                          className="rounded-lg bg-[#11162b] border border-white/10 px-2.5 py-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                            <span className="font-medium text-slate-100 truncate">
+                              {r.name}
+                              {r.reserved > 0 && (
+                                <span className="ml-1 text-[10px] text-amber-300">
+                                  ({r.reserved} rsv)
+                                </span>
+                              )}
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0 font-mono-num text-[11px]">
+                              <span
+                                className={
+                                  r.quantity >= r.capacity
+                                    ? 'text-amber-300 font-semibold'
+                                    : r.available <= 6
+                                      ? 'text-rose-300 font-semibold'
+                                      : 'text-emerald-200'
+                                }
+                              >
+                                {r.quantity}/{r.capacity}
+                              </span>
+                              <span className="text-slate-400">{r.marketPrice}g</span>
+                            </div>
+                          </div>
+                          <div className="mt-1 flex items-center gap-2">
+                            <div className="h-1 flex-1 rounded-full bg-slate-800 overflow-hidden">
+                              <div
+                                className={`h-full ${
+                                  r.quantity >= r.capacity
+                                    ? 'bg-amber-400'
+                                    : r.available <= 6
+                                      ? 'bg-rose-400'
+                                      : 'bg-emerald-400'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span className="font-mono-num text-[9.5px] text-slate-400 whitespace-nowrap">
+                              +{r.productionRatePerMin}/m · -{r.consumptionRatePerMin}/m
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+
+            {/* Recent Citizen Deliveries */}
+            <section className="space-y-1.5">
+              <h3 className="text-[11px] uppercase tracking-wider font-semibold text-cyan-300">
+                Recent Warehouse Deliveries
+              </h3>
+              {economy.recentDeliveries.length === 0 ? (
+                <p className="text-[11px] text-slate-400">
+                  Farmers, Doran, Garrick, Elara, and Rowan will deliver produced goods here as they work.
+                </p>
+              ) : (
+                <ul className="space-y-1">
+                  {economy.recentDeliveries
+                    .slice(-6)
+                    .reverse()
+                    .map((d) => (
+                      <li
+                        key={d.id}
+                        className="rounded-lg bg-[#11162b] border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-200 flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">
+                          <strong className="text-amber-200">{d.npcName}</strong> +{d.amount}{' '}
+                          {d.resourceName}
+                        </span>
+                        <span className="font-mono-num text-[10px] text-slate-400 shrink-0">
+                          {d.time}
+                        </span>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        ) : tab === 'market' ? (
+          <div className="space-y-3">
+            {/* Player Purse & Pack Strip */}
+            <div className="rounded-xl bg-[#121830] border border-amber-300/35 p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-amber-100 flex items-center gap-1.5">
+                  <Package className="w-3.5 h-3.5 text-amber-300" />
+                  Your Pack & Purse
+                </span>
+                <span className="font-mono-num font-semibold text-amber-300">
+                  {economy.playerInventory.gold} Gold
+                </span>
+              </div>
+              {playerHeldEntries.length === 0 ? (
+                <p className="text-[11px] text-slate-400">
+                  Your pack has no trade goods yet. Buy items from a merchant below.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {playerHeldEntries.map(([id, qty]) => (
+                    <span
+                      key={id}
+                      className="rounded-md bg-[#192242] border border-white/10 px-2 py-0.5 text-[10.5px] text-slate-200 font-mono-num"
+                    >
+                      {RESOURCE_BY_ID[id]?.name ?? id}: {qty}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Merchant Stall Selector */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {economy.merchants.map((m) => {
+                const active = activeMerchant?.id === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMerchantId(m.id)}
+                    className={`rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                      active
+                        ? 'bg-amber-500/20 border-amber-300/60 text-amber-100'
+                        : 'bg-[#12172c] border-white/10 text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold truncate">{m.name}</div>
+                    <div className="text-[9.5px] text-slate-400 truncate">{m.title}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Active Merchant Stall Listings */}
+            {activeMerchant && (
+              <section className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-[11px] uppercase tracking-wider font-semibold text-amber-300">
+                    {activeMerchant.name} · {activeMerchant.specialty}
+                  </h3>
+                  <span className="font-mono-num text-[10px] text-slate-400">
+                    Treasury {economy.availableGold}g
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {activeMerchant.listings.map((item) => {
+                    const playerOwned = economy.playerInventory.items[item.resourceId] ?? 0;
+                    const canBuy =
+                      item.stock >= 1 &&
+                      economy.playerInventory.gold >= item.buyPrice &&
+                      busyId === null;
+                    const canSell =
+                      playerOwned >= 1 &&
+                      economy.availableGold >= item.sellPrice &&
+                      busyId === null;
+
+                    return (
+                      <div
+                        key={item.resourceId}
+                        className="rounded-xl bg-[#12172c] border border-white/10 p-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-amber-50 truncate">
+                            {item.resourceName}
+                          </div>
+                          <div className="text-[10.5px] text-slate-400 font-mono-num">
+                            Stall {item.stock}/{item.maxStock} · You {playerOwned}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={!canBuy}
+                            onClick={() =>
+                              void handleTrade('buy', activeMerchant.id, item.resourceId, 1)
+                            }
+                            className="min-h-[34px] px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-[#0b0d17] text-[11px] font-semibold font-mono-num disabled:opacity-40"
+                          >
+                            Buy {item.buyPrice}g
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canSell}
+                            onClick={() =>
+                              void handleTrade('sell', activeMerchant.id, item.resourceId, 1)
+                            }
+                            className="min-h-[34px] px-2.5 rounded-lg bg-[#1a2342] hover:bg-[#232f57] border border-emerald-400/35 text-emerald-200 text-[11px] font-semibold font-mono-num disabled:opacity-35"
+                          >
+                            Sell {item.sellPrice}g
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* Recent Market Transactions */}
+            <section className="space-y-1.5">
+              <h3 className="text-[11px] uppercase tracking-wider font-semibold text-sky-300">
+                Recent Transactions
+              </h3>
+              {economy.recentTransactions.length === 0 ? (
+                <p className="text-[11px] text-slate-400">
+                  Completed trades, restocks, and construction expenditures appear here.
+                </p>
+              ) : (
+                <ul className="space-y-1">
+                  {economy.recentTransactions
+                    .slice(-6)
+                    .reverse()
+                    .map((tx) => (
+                      <li
+                        key={tx.id}
+                        className="rounded-lg bg-[#11162b] border border-white/10 px-2.5 py-1.5 text-[11px] text-slate-200"
+                      >
+                        <span className="font-mono-num text-amber-300/90">{tx.time}</span> ·{' '}
+                        {tx.summary}
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </section>
+          </div>
         ) : tab === 'villagers' ? (
           <div className="space-y-2">
             {civilization.villagers.map((v) => (
@@ -521,7 +954,7 @@ export const VillageActivityPanel: React.FC<VillageActivityPanelProps> = ({
               </h3>
               {civilization.recentSocialEvents.length === 0 ? (
                 <p className="text-[11.5px] text-slate-400">
-                  Villagers will chat naturally as they meet at the Marketplace, Garden, Forge, and
+                  Villagers chat naturally as they meet at the Marketplace, Warehouse, Forge, and
                   Town Square.
                 </p>
               ) : (

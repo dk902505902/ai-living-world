@@ -1,3 +1,9 @@
+import { EconomySnapshot } from '../../economy/EconomyTypes';
+import {
+  BASE_CONSTRUCTION_COSTS,
+  formatResourceCostBundle,
+  getConstructionCostForAction,
+} from '../../economy/ResourceCatalog';
 import {
   DEFAULT_VILLAGE_DYNAMIC_STATE,
   VILLAGE_EXPANSION_PLOTS,
@@ -89,6 +95,8 @@ export function analyzeWorldOwnerOrder(
         requested > addCount
           ? ` (${remaining} expansion plot${remaining === 1 ? '' : 's'} available)`
           : '';
+      const cost = getConstructionCostForAction('build_houses', addCount) ?? undefined;
+      const costLine = cost ? ` Cost: ${formatResourceCostBundle(cost)}.` : '';
       return {
         proposal: {
           id: makeOrderId('build_houses'),
@@ -97,12 +105,13 @@ export function analyzeWorldOwnerOrder(
           title: `Construct ${addCount} New Village ${addCount === 1 ? 'Cottage' : 'Cottages'}`,
           summary: `Build ${addCount} new half-timbered ${
             addCount === 1 ? 'cottage' : 'cottages'
-          } on Oakridge expansion plots${capNote} (total expansion homes: ${targetTotal}/${maxHouses}).`,
+          } on Oakridge expansion plots${capNote} (total expansion homes: ${targetTotal}/${maxHouses}).${costLine}`,
           params: {
             addHouses: addCount,
             targetBuiltHouses: targetTotal,
           },
           originalRequest: text,
+          resourceCost: cost,
         },
         unsupportedNotice: null,
       };
@@ -120,16 +129,76 @@ export function analyzeWorldOwnerOrder(
             'Oakridge Marketplace has already been upgraded with expanded stalls, banners, and lanterns.',
         };
       }
+      const cost = getConstructionCostForAction('improve_marketplace') ?? undefined;
+      const costLine = cost ? ` Cost: ${formatResourceCostBundle(cost)}.` : '';
       return {
         proposal: {
           id: makeOrderId('improve_marketplace'),
           characterId: 'mayor',
           actionId: 'improve_marketplace',
           title: 'Upgrade Oakridge Marketplace',
-          summary:
-            'Add 2 new merchant stalls, festive trade banners, hanging lanterns, and goods barrels in Oakridge Marketplace.',
+          summary: `Add 2 new merchant stalls, festive trade banners, hanging lanterns, and goods barrels in Oakridge Marketplace.${costLine}`,
           params: {},
           originalRequest: text,
+          resourceCost: cost,
+        },
+        unsupportedNotice: null,
+      };
+    }
+
+    // 2b. Build Oakridge Craft Workshop (Phase 7)
+    if (
+      /\b(build|construct|erect|add|open|create)\b/.test(lower) &&
+      /\b(workshop|craft workshop|smithy workshop|artisan)\b/.test(lower)
+    ) {
+      if (state.workshopBuilt) {
+        return {
+          proposal: null,
+          unsupportedNotice:
+            'Oakridge Craft Workshop is already constructed and boosting artisan production.',
+        };
+      }
+      const cost = getConstructionCostForAction('build_workshop') ?? undefined;
+      const costLine = cost ? ` Cost: ${formatResourceCostBundle(cost)}.` : '';
+      return {
+        proposal: {
+          id: makeOrderId('build_workshop'),
+          characterId: 'mayor',
+          actionId: 'build_workshop',
+          title: 'Build Oakridge Craft Workshop',
+          summary: `Assign Garrick and Doran to construct a dedicated Craft Workshop between Marketplace and Blacksmith, boosting forged goods & building material output.${costLine}`,
+          params: {},
+          originalRequest: text,
+          resourceCost: cost,
+        },
+        unsupportedNotice: null,
+      };
+    }
+
+    // 2c. Expand Warehouse / Build Storage Annex (Phase 7)
+    if (
+      /\b(build|construct|expand|upgrade|add|enlarge)\b/.test(lower) &&
+      /\b(storage|warehouse|annex|granary|depot|storehouse)\b/.test(lower)
+    ) {
+      if (state.storageAnnexBuilt) {
+        return {
+          proposal: null,
+          unsupportedNotice:
+            'The Warehouse Storage Annex is already built (+40 capacity per resource active).',
+        };
+      }
+      const cost = getConstructionCostForAction('build_storage_annex') ?? undefined;
+      const costLine = cost ? ` Cost: ${formatResourceCostBundle(cost)}.` : '';
+      return {
+        proposal: {
+          id: makeOrderId('build_storage_annex'),
+          characterId: 'mayor',
+          actionId: 'build_storage_annex',
+          title: 'Build Warehouse Storage Annex',
+          summary: `Assign Garrick to build a Warehouse Storage Annex expanding storage capacity by +40 for every resource.${costLine}`,
+          params: {},
+          originalRequest: text,
+          resourceCost: cost,
         },
         unsupportedNotice: null,
       };
@@ -318,12 +387,12 @@ export function analyzeWorldOwnerOrder(
     // Cross-role civic construction sent to Commander
     if (
       /\b(build|construct)\b/.test(lower) &&
-      /\b(house|houses|cottage|market|marketplace)\b/.test(lower)
+      /\b(house|houses|cottage|market|marketplace|workshop|warehouse|storage)\b/.test(lower)
     ) {
       return {
         proposal: null,
         unsupportedNotice:
-          'Village construction and marketplace upgrades are administered by Mayor Aldric at Town Hall.',
+          'Village construction, workshops, storage annexes, and marketplace upgrades are administered by Mayor Aldric at Town Hall.',
       };
     }
   }
@@ -341,7 +410,7 @@ export function analyzeWorldOwnerOrder(
       proposal: null,
       unsupportedNotice:
         characterId === 'mayor'
-          ? 'Unsupported civic action in this phase. Mayor Aldric can currently coordinate: building up to 5 new cottages, upgrading the marketplace, boosting food harvest, preparing a trade event, and gathering villagers in Town Square.'
+          ? 'Unsupported civic action in this phase. Mayor Aldric can currently coordinate: building up to 5 new cottages, building the Craft Workshop, building the Warehouse Storage Annex, upgrading the marketplace, boosting food harvest, preparing a trade event, and gathering villagers in Town Square.'
           : 'Unsupported defense action in this phase. Commander Lyra can currently coordinate: assigning guards to North Gate, South Gate, Town Square, or Standard Patrol, conducting a perimeter security sweep, and toggling Storm Defense Watch.',
     };
   }
@@ -351,21 +420,82 @@ export function analyzeWorldOwnerOrder(
 
 /**
  * Formats a concise human-readable summary of live village projects, resources,
- * active NPC work assignments, and pending World Owner proposals for AI prompts.
+ * active NPC work assignments, live Phase 7 economy numbers, and pending proposals for AI prompts.
  */
 export function buildVillageActionsStateLine(
   state?: VillageDynamicState,
-  civ?: VillageCivilizationSnapshot
+  civ?: VillageCivilizationSnapshot,
+  economy?: EconomySnapshot
 ): string {
   const s = state ?? DEFAULT_VILLAGE_DYNAMIC_STATE;
   const maxHouses = VILLAGE_EXPANSION_PLOTS.length;
   const parts = [
     `Village Projects & Defense State: Expansion houses built ${s.builtHouses}/${maxHouses}; Marketplace upgraded: ${
       s.marketplaceUpgraded ? 'Yes' : 'No'
+    }; Craft Workshop built: ${s.workshopBuilt ? 'Yes' : 'No'}; Warehouse Storage Annex built: ${
+      s.storageAnnexBuilt ? 'Yes' : 'No'
     }; Guard assignment: ${formatGuardPostLabel(s.guardPost)}; Storm Defense Watch: ${
       s.stormWatchActive ? 'Active (watch braziers lit)' : 'Inactive'
     }.`,
   ];
+
+  if (economy) {
+    const byId = new Map(economy.resources.map((r) => [r.id, r]));
+    const fmt = (id: keyof typeof BASE_CONSTRUCTION_COSTS.build_workshop.resources | string) => {
+      const entry = byId.get(id as never);
+      return entry ? `${entry.name} ${entry.available}/${entry.capacity}` : '';
+    };
+
+    const wsCost = BASE_CONSTRUCTION_COSTS.build_workshop;
+    const canAffordWs =
+      economy.availableGold >= wsCost.gold &&
+      Object.entries(wsCost.resources).every(([id, req]) => {
+        const st = byId.get(id as never);
+        return (st?.available ?? 0) >= (req ?? 0);
+      });
+    const annexCost = BASE_CONSTRUCTION_COSTS.build_storage_annex;
+    const canAffordAnnex =
+      economy.availableGold >= annexCost.gold &&
+      Object.entries(annexCost.resources).every(([id, req]) => {
+        const st = byId.get(id as never);
+        return (st?.available ?? 0) >= (req ?? 0);
+      });
+
+    parts.push(
+      `LIVE VILLAGE ECONOMY (AUTHORITATIVE): Treasury ${economy.treasuryGold} Gold (${economy.availableGold} unreserved, ${economy.reservedGold} reserved); Player Gold ${economy.playerInventory.gold}g; Warehouse Level ${economy.warehouseLevel} (${economy.totalStoredUnits}/${economy.totalStorageCapacity} total units).`
+    );
+    parts.push(
+      `Food Reserves (${economy.totalFoodUnits} total): ${fmt('wheat')}, ${fmt('bread')}, ${fmt('vegetables')}, ${fmt('meat')}.`
+    );
+    parts.push(
+      `Raw Materials: ${fmt('wood')}, ${fmt('stone')}, ${fmt('iron_ore')}, ${fmt('herbs')}. Crafted Goods: ${fmt('iron_tools')}, ${fmt('weapons')}, ${fmt('building_materials')}, ${fmt('equipment')}.`
+    );
+    parts.push(
+      `Low Resources: ${
+        economy.lowResourceNames.length > 0 ? economy.lowResourceNames.join(', ') : 'None critically low'
+      }. Full Storage Bins: ${
+        economy.fullResourceNames.length > 0 ? economy.fullResourceNames.join(', ') : 'None full'
+      }.`
+    );
+    parts.push(
+      `Construction Affordability: Craft Workshop (${formatResourceCostBundle(wsCost)}) -> ${
+        economy.workshopBuilt ? 'Already built' : canAffordWs ? 'Affordable now' : 'Not enough resources/gold yet'
+      }; Storage Annex (${formatResourceCostBundle(annexCost)}) -> ${
+        economy.storageAnnexBuilt ? 'Already built' : canAffordAnnex ? 'Affordable now' : 'Not enough resources/gold yet'
+      }; 1 New Cottage (${formatResourceCostBundle(BASE_CONSTRUCTION_COSTS.build_houses)}).`
+    );
+    const marketSummary = economy.merchants
+      .map((m) => `${m.name}: ${m.listings.map((l) => `${l.resourceName}(${l.stock}@${l.buyPrice}g)`).join(', ')}`)
+      .join(' | ');
+    parts.push(`Marketplace Stalls: ${marketSummary}.`);
+    if (economy.recentTransactions.length > 0) {
+      const recentTx = economy.recentTransactions
+        .slice(-3)
+        .map((tx) => tx.summary)
+        .join(' ');
+      parts.push(`Recent Market/Treasury Activity: ${recentTx}`);
+    }
+  }
 
   if (civ) {
     const r = civ.resources;

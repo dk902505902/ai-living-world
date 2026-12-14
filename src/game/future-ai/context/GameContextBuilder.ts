@@ -40,7 +40,7 @@ const FOREST_LAYOUT_SUMMARY =
   'Forest layout: Ancient Vault Entrance (south, returning to dungeon), Whispering Crossroads (center-south), Timber Stream Bridge (center), Elder Tree Hollow (west), Sunlit Wayshrine (east), Starlight Ruin Arch (north), and Oakridge Village Road Gate (far north, leading to Oakridge Village).';
 
 const VILLAGE_LAYOUT_SUMMARY =
-  'Oakridge Village layout: South Forest Gate (south, returning to Whispering Forest), Oakridge Town Square (center fountain), Mayor\'s Town Hall (north, Mayor Aldric), Commander Headquarters (east, Commander Lyra), Oakridge Marketplace (west), Ironhearth Blacksmith (southwest), East Gathering Hearth (southeast), North Watch Gate (far north).';
+  'Oakridge Village layout: South Forest Gate (south, returning to Whispering Forest), Oakridge Town Square (center fountain), Mayor\'s Town Hall (north, Mayor Aldric), Commander Headquarters (east, Commander Lyra), Oakridge Village Warehouse (east-central resource depot), Oakridge Marketplace (west), Ironhearth Blacksmith (southwest), East Gathering Hearth (southeast), North Watch Gate (far north).';
 
 function resolveDiscoveredRelicTitles(entries: string[]): string[] {
   const seen = new Set<string>();
@@ -163,8 +163,10 @@ export function buildCompactGameContextText(hud: EngineHudSnapshot): string {
   if (ctx.villageSummaryText) {
     lines.push(ctx.villageSummaryText);
   }
-  if (hud.villageState || hud.villageCivilization) {
-    lines.push(buildVillageActionsStateLine(hud.villageState, hud.villageCivilization));
+  if (hud.villageState || hud.villageCivilization || hud.villageEconomy) {
+    lines.push(
+      buildVillageActionsStateLine(hud.villageState, hud.villageCivilization, hud.villageEconomy)
+    );
   }
 
   return lines.join('\n');

@@ -9,6 +9,9 @@ import {
   VILLAGE_BUILDINGS,
   VILLAGE_EXPANSION_PLOTS,
   VILLAGE_INTERACTABLES,
+  VILLAGE_STORAGE_ANNEX_DEF,
+  VILLAGE_WAREHOUSE_DEF,
+  VILLAGE_WORKSHOP_DEF,
   VillageBuildingDef,
 } from '../regions/VillageMapData';
 import { OutdoorWeatherVisualModifiers } from '../weather/WeatherManager';
@@ -23,6 +26,9 @@ export interface BuiltVillageResult {
   setBuiltHouseCount: (count: number) => void;
   setConstructionPlotIndex: (plotIdx: number | null) => void;
   setMarketplaceUpgraded: (upgraded: boolean) => void;
+  setWorkshopBuilt: (built: boolean) => void;
+  setStorageAnnexBuilt: (built: boolean) => void;
+  setEconomicConstructionSite: (site: 'workshop' | 'storage_annex' | null) => void;
   setHarvestBoostActive: (active: boolean) => void;
   setTradeEventActive: (active: boolean) => void;
   setStormWatchActive: (active: boolean) => void;
@@ -86,6 +92,12 @@ export class VillageBuilder {
   private readonly staticBoxes: BoxCollider[] = [];
   private readonly expansionHouses: Array<{ group: THREE.Group; collider: BoxCollider }> = [];
   private readonly constructionScaffolds: THREE.Group[] = [];
+  private workshopEntry: { group: THREE.Group; collider: BoxCollider } | null = null;
+  private storageAnnexEntry: { group: THREE.Group; collider: BoxCollider } | null = null;
+  private workshopScaffold: THREE.Group | null = null;
+  private storageAnnexScaffold: THREE.Group | null = null;
+  private workshopBuilt = false;
+  private storageAnnexBuilt = false;
   private marketplaceUpgradeGroup: THREE.Group | null = null;
   private harvestBoostGroup: THREE.Group | null = null;
   private tradeEventGroup: THREE.Group | null = null;
@@ -324,6 +336,7 @@ export class VillageBuilder {
     this.buildStoneTerracesAndAlcoves(root, this.staticBoxes);
     this.buildCentralTownSquare(root, circles);
     this.buildBuildings(root, this.staticBoxes);
+    this.buildWarehouseAndEconomicBuildings(root, this.staticBoxes);
     this.buildSignatureApproachTavern(root, this.staticBoxes, circles);
     this.buildExpansionCottages(root);
     this.buildPhase6LivingWorkProps(root);
@@ -351,6 +364,12 @@ export class VillageBuilder {
         for (let i = 0; i < this.builtHouseCount && i < this.expansionHouses.length; i++) {
           active.push(this.expansionHouses[i].collider);
         }
+        if (this.workshopBuilt && this.workshopEntry) {
+          active.push(this.workshopEntry.collider);
+        }
+        if (this.storageAnnexBuilt && this.storageAnnexEntry) {
+          active.push(this.storageAnnexEntry.collider);
+        }
         return active;
       },
       setBuiltHouseCount: (count: number) => {
@@ -370,6 +389,32 @@ export class VillageBuilder {
       setMarketplaceUpgraded: (upgraded: boolean) => {
         if (this.marketplaceUpgradeGroup) {
           this.marketplaceUpgradeGroup.visible = upgraded;
+        }
+      },
+      setWorkshopBuilt: (built: boolean) => {
+        this.workshopBuilt = built;
+        if (this.workshopEntry) {
+          this.workshopEntry.group.visible = built;
+        }
+        if (built && this.workshopScaffold) {
+          this.workshopScaffold.visible = false;
+        }
+      },
+      setStorageAnnexBuilt: (built: boolean) => {
+        this.storageAnnexBuilt = built;
+        if (this.storageAnnexEntry) {
+          this.storageAnnexEntry.group.visible = built;
+        }
+        if (built && this.storageAnnexScaffold) {
+          this.storageAnnexScaffold.visible = false;
+        }
+      },
+      setEconomicConstructionSite: (site: 'workshop' | 'storage_annex' | null) => {
+        if (this.workshopScaffold) {
+          this.workshopScaffold.visible = site === 'workshop' && !this.workshopBuilt;
+        }
+        if (this.storageAnnexScaffold) {
+          this.storageAnnexScaffold.visible = site === 'storage_annex' && !this.storageAnnexBuilt;
         }
       },
       setHarvestBoostActive: (active: boolean) => {
@@ -400,13 +445,16 @@ export class VillageBuilder {
   /**
    * Merges static architectural, prop, and terrace meshes that share a material into batched
    * draw calls while leaving dynamic groups (expansion cottages, construction scaffolds,
-   * upgraded marketplace, harvest/trade event props, Storm Watch braziers, interactables,
-   * instanced trees, point lights, fireflies) untouched.
+   * economic buildings, upgraded marketplace, harvest/trade event props, Storm Watch braziers,
+   * interactables, instanced trees, point lights, fireflies) untouched.
    */
   private batchStaticVillageMeshes(root: THREE.Group, skipRoots: Set<THREE.Object3D>): void {
     const dynamicNames = new Set([
       'OakridgeExpansionHouses',
       'OakridgeConstructionScaffolds',
+      'OakridgeWorkshopBuilding',
+      'OakridgeStorageAnnex',
+      'OakridgeEconomicScaffolds',
       'MarketplaceUpgradeProps',
       'HarvestAbundanceProps',
       'TradeEventFestivalProps',
@@ -552,7 +600,7 @@ export class VillageBuilder {
       { x: 29.0, z: 26.5, w: 9.5, d: 8.0 },
       { x: -33.5, z: -26.0, w: 10.5, d: 10.5 },
       { x: 33.5, z: -26.0, w: 10.5, d: 10.5 },
-      { x: 26.5, z: 8.5, w: 8.5, d: 7.0 },
+      { x: 35.5, z: 6.5, w: 6.5, d: 6.0 },
     ];
     for (const bed of gardenBeds) {
       const frame = new THREE.Mesh(
@@ -1525,6 +1573,230 @@ export class VillageBuilder {
     });
 
     root.add(group);
+  }
+
+  /**
+   * Phase 7 Visible 3D Oakridge Village Warehouse (always present & batched for mobile FPS)
+   * plus World Owner-constructible Oakridge Craft Workshop & Warehouse Storage Annex
+   * and their active timber construction scaffolds.
+   */
+  private buildWarehouseAndEconomicBuildings(root: THREE.Group, boxes: BoxCollider[]): void {
+    // 1. Always-visible 3D Village Warehouse with loading canopy & exterior resource stockpiles
+    const whGroup = new THREE.Group();
+    whGroup.name = 'OakridgeVillageWarehouse';
+
+    const whBuilt = this.createBuildingMesh(VILLAGE_WAREHOUSE_DEF, 2, false);
+    whGroup.add(whBuilt.mesh);
+    boxes.push(whBuilt.collider);
+
+    // Exterior timber loading canopy & stocked resource bay on the west front facing Town Square
+    const depot = new THREE.Group();
+    depot.position.set(VILLAGE_WAREHOUSE_DEF.x, 0, VILLAGE_WAREHOUSE_DEF.z);
+    depot.rotation.y = VILLAGE_WAREHOUSE_DEF.rotationY;
+
+    // Timber cargo overhang jutting over the loading bay
+    const canopyRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(5.6, 0.22, 2.2),
+      this.darkTimberMaterial
+    );
+    canopyRoof.position.set(0, 3.15, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.05);
+    canopyRoof.rotation.x = 0.14;
+    canopyRoof.castShadow = true;
+    depot.add(canopyRoof);
+
+    for (const px of [-2.4, 2.4]) {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.13, 3.05, 7),
+        this.darkTimberMaterial
+      );
+      post.position.set(px, 1.52, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.85);
+      post.castShadow = true;
+      depot.add(post);
+    }
+
+    // Warm loading-bay lantern & ground glow pool
+    const bayLantern = new THREE.Mesh(
+      new THREE.BoxGeometry(0.36, 0.44, 0.36),
+      this.lanternGlowMaterial
+    );
+    bayLantern.position.set(0, 2.75, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.82);
+    depot.add(bayLantern);
+
+    const bayPool = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 4.4), this.lampPoolMaterial);
+    bayPool.rotation.x = -Math.PI / 2;
+    bayPool.position.set(0, 0.055, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.9);
+    depot.add(bayPool);
+
+    // Exterior resource stockpile #1: Stacked timber logs (north side of loading bay)
+    for (let row = 0; row < 3; row++) {
+      const count = 3 - row;
+      for (let c = 0; c < count; c++) {
+        const log = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.17, 1.85, 8),
+          this.darkTimberMaterial
+        );
+        log.rotation.z = Math.PI / 2;
+        log.position.set(
+          -2.1,
+          0.18 + row * 0.27,
+          VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 0.55 + (c - (count - 1) * 0.5) * 0.34
+        );
+        log.castShadow = true;
+        depot.add(log);
+      }
+    }
+
+    // Exterior resource stockpile #2: Hewn ashlar stone blocks & dark iron ore nuggets
+    for (let i = 0; i < 3; i++) {
+      const stoneBlock = new THREE.Mesh(
+        new THREE.BoxGeometry(0.72, 0.44, 0.58),
+        this.stoneMasonryMaterial
+      );
+      stoneBlock.position.set(
+        2.15 + (i % 2) * 0.34,
+        0.22 + (i === 2 ? 0.44 : 0),
+        VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 0.65 + (i % 2) * 0.25
+      );
+      stoneBlock.castShadow = true;
+      depot.add(stoneBlock);
+    }
+
+    const oreMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x5c6678,
+        roughness: 0.45,
+        metalness: 0.62,
+      })
+    );
+    for (let i = 0; i < 4; i++) {
+      const ore = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), oreMat);
+      ore.position.set(
+        1.45 + (i % 2) * 0.32,
+        0.18 + (i >= 2 ? 0.2 : 0),
+        VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.25 + (i >= 2 ? 0.12 : 0)
+      );
+      depot.add(ore);
+    }
+
+    // Exterior resource stockpile #3: Grain sacks, supply crates & banded oak barrels
+    const sackMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xd8bd8a, roughness: 0.9 })
+    );
+    for (const [sx, sz] of [
+      [-1.15, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.35],
+      [-0.72, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.5],
+      [-0.95, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.05],
+    ]) {
+      const sack = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.32, 0.72, 8), sackMat);
+      sack.position.set(sx, 0.36, sz);
+      sack.castShadow = true;
+      depot.add(sack);
+    }
+
+    const crateA = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.68, 0.78), this.woodPlankMaterial);
+    crateA.position.set(2.5, 0.34, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.55);
+    crateA.rotation.y = 0.22;
+    crateA.castShadow = true;
+    depot.add(crateA);
+
+    const barrelW = this.createBandedOakBarrel(false);
+    barrelW.position.set(-2.6, 0, VILLAGE_WAREHOUSE_DEF.depth * 0.5 + 1.55);
+    depot.add(barrelW);
+
+    whGroup.add(depot);
+    root.add(whGroup);
+
+    // 2. Constructible Oakridge Craft Workshop (hidden until World Owner approves & Garrick finishes)
+    const workshopRoot = new THREE.Group();
+    workshopRoot.name = 'OakridgeWorkshopBuilding';
+    const wsBuilt = this.createBuildingMesh(VILLAGE_WORKSHOP_DEF, 4, false);
+    // Add an exterior craftsman workbench + wooden tool rack so the workshop feels distinct
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.88, 0.8), this.woodPlankMaterial);
+    bench.position.set(0, 0.44, VILLAGE_WORKSHOP_DEF.depth * 0.5 + 1.15);
+    bench.castShadow = true;
+    wsBuilt.mesh.add(bench);
+    const anvilTop = new THREE.Mesh(
+      new THREE.BoxGeometry(0.62, 0.32, 0.38),
+      this.materials.forgedIron
+    );
+    anvilTop.position.set(0.65, 1.04, VILLAGE_WORKSHOP_DEF.depth * 0.5 + 1.15);
+    wsBuilt.mesh.add(anvilTop);
+    wsBuilt.mesh.visible = false;
+    workshopRoot.add(wsBuilt.mesh);
+    this.workshopEntry = { group: wsBuilt.mesh, collider: wsBuilt.collider };
+    root.add(workshopRoot);
+
+    // 3. Constructible Warehouse Storage Annex (hidden until World Owner approves & Garrick finishes)
+    const annexRoot = new THREE.Group();
+    annexRoot.name = 'OakridgeStorageAnnex';
+    const annexBuilt = this.createBuildingMesh(VILLAGE_STORAGE_ANNEX_DEF, 5, false);
+    for (const [bx, bz] of [
+      [-1.4, VILLAGE_STORAGE_ANNEX_DEF.depth * 0.5 + 1.15],
+      [1.4, VILLAGE_STORAGE_ANNEX_DEF.depth * 0.5 + 1.15],
+    ]) {
+      const b = this.createBandedOakBarrel(false);
+      b.position.set(bx, 0, bz);
+      annexBuilt.mesh.add(b);
+    }
+    annexBuilt.mesh.visible = false;
+    annexRoot.add(annexBuilt.mesh);
+    this.storageAnnexEntry = { group: annexBuilt.mesh, collider: annexBuilt.collider };
+    root.add(annexRoot);
+
+    // 4. Construction scaffolds for Workshop & Storage Annex while Garrick is actively building
+    const econScaffolds = new THREE.Group();
+    econScaffolds.name = 'OakridgeEconomicScaffolds';
+    this.workshopScaffold = this.createConstructionScaffold(VILLAGE_WORKSHOP_DEF);
+    this.storageAnnexScaffold = this.createConstructionScaffold(VILLAGE_STORAGE_ANNEX_DEF);
+    econScaffolds.add(this.workshopScaffold, this.storageAnnexScaffold);
+    root.add(econScaffolds);
+  }
+
+  private createConstructionScaffold(def: VillageBuildingDef): THREE.Group {
+    const site = new THREE.Group();
+    site.position.set(def.x, 0, def.z);
+    site.rotation.y = def.rotationY;
+    site.visible = false;
+
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(def.width + 0.4, 0.42, def.depth + 0.4),
+      this.stoneMasonryMaterial
+    );
+    base.position.y = 0.21;
+    base.receiveShadow = true;
+    site.add(base);
+
+    const halfW = def.width * 0.46;
+    const halfD = def.depth * 0.46;
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const post = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 3.5, 0.24),
+          this.woodPlankMaterial
+        );
+        post.position.set(sx * halfW, 1.75, sz * halfD);
+        post.castShadow = true;
+        site.add(post);
+      }
+    }
+
+    for (const sz of [-halfD, halfD]) {
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(def.width * 0.96, 0.2, 0.22),
+        this.woodPlankMaterial
+      );
+      beam.position.set(0, 3.25, sz);
+      site.add(beam);
+    }
+
+    const workLantern = new THREE.Mesh(
+      new THREE.BoxGeometry(0.32, 0.38, 0.32),
+      this.lanternGlowMaterial
+    );
+    workLantern.position.set(halfW, 1.85, halfD + 0.25);
+    site.add(workLantern);
+
+    return site;
   }
 
   private buildExpansionCottages(root: THREE.Group): void {
@@ -2864,7 +3136,7 @@ export class VillageBuilder {
       { x: 27.2, z: 24.5, s: 1.14 },
       { x: -6.8, z: -32.6, s: 1.18 },
       { x: 6.8, z: -32.6, s: 1.18 },
-      { x: 28.5, z: 8.5, s: 1.12 },
+      { x: 34.5, z: 6.5, s: 1.12 },
       { x: -34.5, z: 14.5, s: 1.2 },
     ];
 
@@ -2984,6 +3256,67 @@ export class VillageBuilder {
         );
         paper.position.set(0, 1.55, 0.07);
         obj.add(paper);
+        circles.push({ x: def.x, z: def.z, radius: def.radius });
+      } else if (def.id === 'village_warehouse_door') {
+        // Wooden Quartermaster's Ledger Pedestal beside the Warehouse loading bay
+        const stand = new THREE.Mesh(
+          new THREE.BoxGeometry(0.68, 1.05, 0.56),
+          this.darkTimberMaterial
+        );
+        stand.position.y = 0.525;
+        stand.castShadow = true;
+        obj.add(stand);
+
+        const ledger = new THREE.Mesh(
+          new THREE.BoxGeometry(0.56, 0.1, 0.42),
+          this.tracker.trackMaterial(
+            new THREE.MeshStandardMaterial({ color: 0xf4ead2, roughness: 0.78 })
+          )
+        );
+        ledger.position.set(0, 1.08, 0.04);
+        ledger.rotation.x = 0.24;
+        obj.add(ledger);
+
+        const coinLamp = new THREE.Mesh(
+          new THREE.SphereGeometry(0.14, 8, 8),
+          this.lanternGlowMaterial
+        );
+        coinLamp.position.set(0, 1.48, -0.18);
+        obj.add(coinLamp);
+        circles.push({ x: def.x, z: def.z, radius: def.radius });
+      } else if (def.id === 'village_marketplace_board') {
+        // Marketplace Trade & Price Ledger Stand
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.1, 0.12, 1.65, 8),
+          this.darkTimberMaterial
+        );
+        post.position.y = 0.825;
+        post.castShadow = true;
+        obj.add(post);
+
+        const board = new THREE.Mesh(
+          new THREE.BoxGeometry(1.18, 0.82, 0.1),
+          this.woodPlankMaterial
+        );
+        board.position.set(0, 1.45, 0);
+        board.castShadow = true;
+        obj.add(board);
+
+        const plaque = new THREE.Mesh(
+          new THREE.BoxGeometry(0.92, 0.58, 0.04),
+          this.tracker.trackMaterial(
+            new THREE.MeshStandardMaterial({ color: 0x262d3d, roughness: 0.88 })
+          )
+        );
+        plaque.position.set(0, 1.45, 0.06);
+        obj.add(plaque);
+
+        const marketLantern = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.28, 0.24),
+          this.lanternGlowMaterial
+        );
+        marketLantern.position.set(0, 2.02, 0);
+        obj.add(marketLantern);
         circles.push({ x: def.x, z: def.z, radius: def.radius });
       }
 

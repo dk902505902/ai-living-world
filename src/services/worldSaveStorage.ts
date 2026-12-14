@@ -1,4 +1,5 @@
 import { WorldRegionId } from '../game/core/GameStateTypes';
+import { SavedEconomyState } from '../game/economy/EconomyTypes';
 import {
   DEFAULT_VILLAGE_RESOURCES,
   SavedCivilizationState,
@@ -12,7 +13,7 @@ import {
 import { ALL_WEATHER_TYPES, WeatherType } from '../game/world/weather/WeatherTypes';
 
 export interface SavedWorldProgress {
-  version: 3;
+  version: 4;
   regionId: WorldRegionId;
   playerX: number;
   playerZ: number;
@@ -27,9 +28,11 @@ export interface SavedWorldProgress {
   weatherAutoCycle: boolean;
   villageState: VillageDynamicState;
   civilizationState?: SavedCivilizationState;
+  economyState?: SavedEconomyState;
   savedAt: number;
 }
 
+const WORLD_SAVE_KEY_V4 = 'ai-living-world:world-save:v4';
 const WORLD_SAVE_KEY_V3 = 'ai-living-world:world-save:v3';
 const WORLD_SAVE_KEY_V2 = 'ai-living-world:world-save:v2';
 const WORLD_SAVE_KEY_V1 = 'ai-living-world:world-save:v1';
@@ -60,6 +63,8 @@ function sanitizeVillageState(raw: unknown): VillageDynamicState {
   return {
     builtHouses,
     marketplaceUpgraded: Boolean(obj.marketplaceUpgraded),
+    workshopBuilt: Boolean(obj.workshopBuilt),
+    storageAnnexBuilt: Boolean(obj.storageAnnexBuilt),
     guardPost,
     stormWatchActive: Boolean(obj.stormWatchActive),
   };
@@ -99,9 +104,55 @@ function sanitizeCivilizationState(raw: unknown): SavedCivilizationState | undef
   };
 }
 
+function sanitizeEconomyState(raw: unknown): SavedEconomyState | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.treasuryGold !== 'number' ||
+    !Number.isFinite(obj.treasuryGold) ||
+    !obj.quantities ||
+    typeof obj.quantities !== 'object'
+  ) {
+    return undefined;
+  }
+  return {
+    treasuryGold: Math.max(0, Math.floor(obj.treasuryGold)),
+    warehouseLevel:
+      typeof obj.warehouseLevel === 'number' && Number.isFinite(obj.warehouseLevel)
+        ? Math.max(1, Math.min(4, Math.floor(obj.warehouseLevel)))
+        : 1,
+    workshopBuilt: Boolean(obj.workshopBuilt),
+    storageAnnexBuilt: Boolean(obj.storageAnnexBuilt),
+    quantities: obj.quantities as SavedEconomyState['quantities'],
+    capacities: (obj.capacities && typeof obj.capacities === 'object'
+      ? obj.capacities
+      : {}) as SavedEconomyState['capacities'],
+    merchantStocks: (obj.merchantStocks && typeof obj.merchantStocks === 'object'
+      ? obj.merchantStocks
+      : {}) as SavedEconomyState['merchantStocks'],
+    marketPrices: (obj.marketPrices && typeof obj.marketPrices === 'object'
+      ? obj.marketPrices
+      : {}) as SavedEconomyState['marketPrices'],
+    productionProgressByNpc:
+      obj.productionProgressByNpc && typeof obj.productionProgressByNpc === 'object'
+        ? (obj.productionProgressByNpc as Record<string, number>)
+        : {},
+    deliveries: Array.isArray(obj.deliveries) ? obj.deliveries.slice(-24) : [],
+    transactions: Array.isArray(obj.transactions) ? obj.transactions.slice(-30) : [],
+    reservations: Array.isArray(obj.reservations) ? obj.reservations.slice(-36) : [],
+    processedTxIds: Array.isArray(obj.processedTxIds)
+      ? obj.processedTxIds.filter((id): id is string => typeof id === 'string').slice(-80)
+      : [],
+    playerInventory:
+      obj.playerInventory && typeof obj.playerInventory === 'object'
+        ? (obj.playerInventory as SavedEconomyState['playerInventory'])
+        : { gold: 95, items: {} as SavedEconomyState['playerInventory']['items'] },
+  };
+}
+
 /**
- * Pure parser for world progress JSON (v1, v2, and v3) — easily unit-tested without browser storage.
- * Gracefully upgrades v1/v2 saves without erasing any existing player or village data.
+ * Pure parser for world progress JSON (v1, v2, v3, and v4) — easily unit-tested without browser storage.
+ * Gracefully upgrades v1/v2/v3 saves without erasing any existing player or village data.
  * Never touches IndexedDB AI API-key storage.
  */
 export function parseWorldProgressJson(raw: string | null): SavedWorldProgress | null {
@@ -110,7 +161,10 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
     const parsed = JSON.parse(raw) as Omit<Partial<SavedWorldProgress>, 'version'> & {
       version?: number;
     };
-    if (!parsed || (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3)) {
+    if (
+      !parsed ||
+      (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3 && parsed.version !== 4)
+    ) {
       return null;
     }
 
@@ -127,7 +181,7 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
         : 'sunny';
 
     return {
-      version: 3,
+      version: 4,
       regionId,
       playerX: typeof parsed.playerX === 'number' && Number.isFinite(parsed.playerX) ? parsed.playerX : 0,
       playerZ: typeof parsed.playerZ === 'number' && Number.isFinite(parsed.playerZ) ? parsed.playerZ : 15,
@@ -159,6 +213,7 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
         typeof parsed.weatherAutoCycle === 'boolean' ? parsed.weatherAutoCycle : true,
       villageState: sanitizeVillageState(parsed.villageState),
       civilizationState: sanitizeCivilizationState(parsed.civilizationState),
+      economyState: sanitizeEconomyState(parsed.economyState),
       savedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
     };
   } catch {
@@ -169,6 +224,8 @@ export function parseWorldProgressJson(raw: string | null): SavedWorldProgress |
 export function loadWorldProgress(): SavedWorldProgress | null {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
+    const rawV4 = window.localStorage.getItem(WORLD_SAVE_KEY_V4);
+    if (rawV4) return parseWorldProgressJson(rawV4);
     const rawV3 = window.localStorage.getItem(WORLD_SAVE_KEY_V3);
     if (rawV3) return parseWorldProgressJson(rawV3);
     const rawV2 = window.localStorage.getItem(WORLD_SAVE_KEY_V2);
@@ -184,13 +241,14 @@ export function saveWorldProgress(data: Omit<SavedWorldProgress, 'version' | 'sa
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
     const payload: SavedWorldProgress = {
-      version: 3,
+      version: 4,
       ...data,
       villageState: sanitizeVillageState(data.villageState),
       civilizationState: sanitizeCivilizationState(data.civilizationState),
+      economyState: sanitizeEconomyState(data.economyState),
       savedAt: Date.now(),
     };
-    window.localStorage.setItem(WORLD_SAVE_KEY_V3, JSON.stringify(payload));
+    window.localStorage.setItem(WORLD_SAVE_KEY_V4, JSON.stringify(payload));
   } catch {
     // Ignore storage quota or private-mode errors gracefully
   }
@@ -199,6 +257,7 @@ export function saveWorldProgress(data: Omit<SavedWorldProgress, 'version' | 'sa
 export function clearWorldProgress(): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(WORLD_SAVE_KEY_V4);
     window.localStorage.removeItem(WORLD_SAVE_KEY_V3);
     window.localStorage.removeItem(WORLD_SAVE_KEY_V2);
     window.localStorage.removeItem(WORLD_SAVE_KEY_V1);

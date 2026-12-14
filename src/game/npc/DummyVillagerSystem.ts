@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ResourceTracker } from '../core/ResourceTracker';
+import { VillageEconomyEngine } from '../economy/VillageEconomyEngine';
 import {
   buildVillagerPlayerGreeting,
   generateNpcToNpcExchange,
@@ -72,6 +73,8 @@ interface VillagerAgent {
   currentStationLabel: string;
   assignedTaskId: string | null;
   isResting: boolean;
+  deliveryTimer: number;
+  deliveryLabel: string | null;
   visible: boolean;
   lodAccum: number;
 }
@@ -344,6 +347,8 @@ export class DummyVillagerSystem {
         currentStationLabel: startStation.label,
         assignedTaskId: null,
         isResting: false,
+        deliveryTimer: 0,
+        deliveryLabel: null,
         visible: true,
         lodAccum: (idx % 3) * 0.04,
       });
@@ -662,7 +667,9 @@ export class DummyVillagerSystem {
     clockHours?: number,
     weather: WeatherType = 'sunny',
     formattedTime = '18:45',
-    coordinator?: VillageTaskCoordinator
+    coordinator?: VillageTaskCoordinator,
+    economy?: VillageEconomyEngine,
+    dayCount = 1
   ): void {
     this.activeHours =
       typeof clockHours === 'number' && Number.isFinite(clockHours)
@@ -738,8 +745,16 @@ export class DummyVillagerSystem {
       let arrivalAnim: CharacterAnimState = 'idle';
       let speedMult = 1.0;
 
+      if (agent.deliveryTimer > 0) {
+        agent.deliveryTimer = Math.max(0, agent.deliveryTimer - stepDt);
+        if (agent.deliveryTimer <= 0) {
+          agent.deliveryLabel = null;
+        }
+      }
+
       if (activeTask) {
         agent.isResting = false;
+        agent.deliveryTimer = 0;
         agent.socialTimer = 0;
         agent.socialPartnerId = null;
 
@@ -772,6 +787,18 @@ export class DummyVillagerSystem {
         agent.currentStationLabel = 'Town Square';
         arrivalAnim = 'talk';
         speedMult = 1.2;
+      } else if (agent.deliveryTimer > 0 && VILLAGER_STATIONS.warehouse) {
+        const wh = VILLAGER_STATIONS.warehouse;
+        agent.isResting = false;
+        agent.currentActivity = agent.deliveryLabel ?? 'Delivering goods to Village Warehouse';
+        agent.currentStationId = wh.id;
+        agent.currentStationLabel = wh.label;
+        const slotAngle = (idx * 1.1) % (Math.PI * 2);
+        targetX = wh.x + Math.cos(slotAngle) * 0.55;
+        targetZ = wh.z + Math.sin(slotAngle) * 0.55;
+        targetFacingYaw = wh.facingYaw;
+        arrivalAnim = 'work';
+        speedMult = 1.12;
       } else {
         const routine = resolveScheduledRoutine(
           agent.profile,
@@ -887,6 +914,44 @@ export class DummyVillagerSystem {
                 ? 'socializing'
                 : 'working';
           agent.needs = stepVillagerNeeds(agent.needs, needMode, stepDt);
+
+          // Phase 7: Autonomous real occupation-linked resource production & warehouse deliveries
+          if (economy && needMode === 'working' && agent.deliveryTimer <= 0) {
+            const feedback = economy.stepNpcProduction({
+              npcId: agent.profile.id,
+              npcName: agent.profile.name,
+              role: agent.profile.role,
+              scheduleBlock: agent.scheduleBlock,
+              isWorking: true,
+              dtSec: stepDt,
+              harvestBoostActive: coordinator?.isHarvestBoostActive() ?? false,
+              day: dayCount,
+              time: this.activeTimeFormatted,
+            });
+            if (feedback.produced && feedback.produced.amount > 0) {
+              agent.deliveryTimer = 8.5;
+              agent.deliveryLabel = `Delivering +${feedback.produced.amount} ${feedback.produced.resourceName} to Warehouse`;
+              if (distPlayer < 24 && agent.speechTimer <= 0) {
+                this.setAgentSpeech(
+                  agent,
+                  `Delivered +${feedback.produced.amount} ${feedback.produced.resourceName} to Warehouse!`,
+                  3.8
+                );
+              }
+            } else if (feedback.storageFull && distPlayer < 24 && agent.speechTimer <= 0) {
+              this.setAgentSpeech(
+                agent,
+                `Warehouse ${feedback.storageFull.resourceName} storage is full!`,
+                3.8
+              );
+            } else if (feedback.shortage && distPlayer < 24 && agent.speechTimer <= 0) {
+              this.setAgentSpeech(
+                agent,
+                `Need more ${feedback.shortage.resourceName} in the Warehouse!`,
+                3.8
+              );
+            }
+          }
         }
       }
 

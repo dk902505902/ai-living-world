@@ -3,6 +3,14 @@ import { MaterialLibrary } from '../../assets/MaterialLibrary';
 import { WorldRegionId } from '../../core/GameStateTypes';
 import { ResourceTracker } from '../../core/ResourceTracker';
 import {
+  EconomySnapshot,
+  EconomyTradeResult,
+  MerchantId,
+  ResourceId,
+  SavedEconomyState,
+} from '../../economy/EconomyTypes';
+import { VillageEconomyEngine } from '../../economy/VillageEconomyEngine';
+import {
   PendingVillageOrder,
   VillageActionExecutionResult,
   VillageOrderActionId,
@@ -64,6 +72,7 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
   readonly commander: CommanderCharacter;
   readonly villagers: DummyVillagerSystem;
   readonly coordinator = new VillageTaskCoordinator();
+  readonly economy = new VillageEconomyEngine();
 
   private readonly built: BuiltVillageResult;
   private nightFactor = 0;
@@ -165,14 +174,26 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
     this.dynamicState = {
       builtHouses: Math.max(0, Math.min(maxHouses, Math.floor(next.builtHouses))),
       marketplaceUpgraded: Boolean(next.marketplaceUpgraded),
+      workshopBuilt: Boolean(next.workshopBuilt),
+      storageAnnexBuilt: Boolean(next.storageAnnexBuilt),
       guardPost: next.guardPost ?? 'standard',
       stormWatchActive: Boolean(next.stormWatchActive),
     };
 
+    if (this.dynamicState.workshopBuilt) {
+      this.economy.applyWorkshopBuilt();
+    }
+    if (this.dynamicState.storageAnnexBuilt) {
+      this.economy.applyStorageAnnexUpgrade();
+    }
+
     this.built.setBuiltHouseCount(this.dynamicState.builtHouses);
     this.built.setMarketplaceUpgraded(this.dynamicState.marketplaceUpgraded);
+    this.built.setWorkshopBuilt(this.dynamicState.workshopBuilt);
+    this.built.setStorageAnnexBuilt(this.dynamicState.storageAnnexBuilt);
     this.built.setStormWatchActive(this.dynamicState.stormWatchActive);
     this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+    this.built.setEconomicConstructionSite(this.coordinator.getActiveEconomicConstructionSite());
     this.built.setHarvestBoostActive(this.coordinator.isHarvestBoostActive());
     this.built.setTradeEventActive(this.coordinator.isTradeEventActive());
     this.villagers.setGuardPost(this.dynamicState.guardPost);
@@ -181,14 +202,15 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
 
   /**
    * Queues a World Owner-confirmed order from Mayor Aldric or Commander Lyra into the
-   * real Phase 6 VillageTaskCoordinator so assigned villagers physically travel and perform the work.
+   * real Phase 6/7 VillageTaskCoordinator so assigned villagers physically travel and perform the work.
    */
   executeConfirmedOrder(order: PendingVillageOrder): VillageActionExecutionResult {
     const res = this.coordinator.enqueueOwnerApprovedOrder(
       order,
       this.dynamicState,
       this.dayCount,
-      this.formattedTime
+      this.formattedTime,
+      this.economy
     );
 
     if (res.ok) {
@@ -201,6 +223,7 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
         this.commander.showSpeechBubble(`Garrison orders: ${order.title}`, 5.5);
       }
       this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+      this.built.setEconomicConstructionSite(this.coordinator.getActiveEconomicConstructionSite());
     }
     return res;
   }
@@ -210,17 +233,19 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       taskId,
       this.dynamicState,
       this.dayCount,
-      this.formattedTime
+      this.formattedTime,
+      this.economy
     );
     if (res.ok) {
       this.mayor.showSpeechBubble('World Owner approved—dispatching citizens!', 4.5);
       this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+      this.built.setEconomicConstructionSite(this.coordinator.getActiveEconomicConstructionSite());
     }
     return res;
   }
 
   rejectPendingTask(taskId: string): VillageActionExecutionResult {
-    return this.coordinator.rejectTask(taskId, this.dayCount, this.formattedTime);
+    return this.coordinator.rejectTask(taskId, this.dayCount, this.formattedTime, this.economy);
   }
 
   dispatchQuickTask(options: {
@@ -236,6 +261,7 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       day: this.dayCount,
       time: this.formattedTime,
       ownerApproved: true,
+      economy: this.economy,
     });
     if (res.ok) {
       if (options.actionId === 'gather_villagers') {
@@ -247,8 +273,62 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
         this.commander.showSpeechBubble(`Moving out: ${options.title}`, 5.0);
       }
       this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+      this.built.setEconomicConstructionSite(this.coordinator.getActiveEconomicConstructionSite());
     }
     return { ok: res.ok, summary: res.summary };
+  }
+
+  buyFromMerchant(
+    merchantId: MerchantId,
+    resourceId: ResourceId,
+    quantity: number,
+    clientTxId?: string
+  ): EconomyTradeResult {
+    return this.economy.buyFromMerchant({
+      merchantId,
+      resourceId,
+      quantity,
+      day: this.dayCount,
+      time: this.formattedTime,
+      clientTxId,
+    });
+  }
+
+  sellToMerchant(
+    merchantId: MerchantId,
+    resourceId: ResourceId,
+    quantity: number,
+    clientTxId?: string
+  ): EconomyTradeResult {
+    return this.economy.sellToMerchant({
+      merchantId,
+      resourceId,
+      quantity,
+      day: this.dayCount,
+      time: this.formattedTime,
+      clientTxId,
+    });
+  }
+
+  getEconomySnapshot(): EconomySnapshot {
+    return this.economy.getSnapshot();
+  }
+
+  exportEconomyState(): SavedEconomyState {
+    return this.economy.exportState();
+  }
+
+  restoreEconomyState(saved: SavedEconomyState | undefined): void {
+    if (!saved) return;
+    this.economy.restoreState(saved);
+    if (this.economy.isWorkshopBuilt() && !this.dynamicState.workshopBuilt) {
+      this.dynamicState.workshopBuilt = true;
+      this.built.setWorkshopBuilt(true);
+    }
+    if (this.economy.isStorageAnnexBuilt() && !this.dynamicState.storageAnnexBuilt) {
+      this.dynamicState.storageAnnexBuilt = true;
+      this.built.setStorageAnnexBuilt(true);
+    }
   }
 
   private applyCompletedTaskWorldResult(task: VillageTask): void {
@@ -260,6 +340,10 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       this.applyDynamicState({ ...this.dynamicState, builtHouses: nextTotal });
     } else if (task.actionId === 'improve_marketplace') {
       this.applyDynamicState({ ...this.dynamicState, marketplaceUpgraded: true });
+    } else if (task.actionId === 'build_workshop') {
+      this.applyDynamicState({ ...this.dynamicState, workshopBuilt: true });
+    } else if (task.actionId === 'build_storage_annex') {
+      this.applyDynamicState({ ...this.dynamicState, storageAnnexBuilt: true });
     } else if (task.actionId === 'assign_guards') {
       const post = task.params.guardPost ?? 'standard';
       this.applyDynamicState({ ...this.dynamicState, guardPost: post });
@@ -271,6 +355,7 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       this.built.setHarvestBoostActive(this.coordinator.isHarvestBoostActive());
       this.built.setTradeEventActive(this.coordinator.isTradeEventActive());
       this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+      this.built.setEconomicConstructionSite(this.coordinator.getActiveEconomicConstructionSite());
     }
 
     if (task.assignedBy === 'mayor') {
@@ -373,7 +458,18 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       this.clockHours,
       this.weatherType,
       this.formattedTime,
-      this.coordinator
+      this.coordinator,
+      this.economy,
+      this.dayCount
+    );
+
+    const activeVillagers = this.villagers.getVillagerSnapshots().length;
+    this.economy.updatePeriodicEconomy(
+      dt,
+      activeVillagers,
+      this.coordinator.isTradeEventActive(),
+      this.dayCount,
+      this.formattedTime
     );
 
     const coordRes = this.coordinator.update(
@@ -383,9 +479,11 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
       this.weatherType,
       this.dayCount,
       this.formattedTime,
-      this.villagers.getAverageMorale()
+      this.villagers.getAverageMorale(),
+      this.economy
     );
     this.built.setConstructionPlotIndex(coordRes.activeConstructionPlotIndex);
+    this.built.setEconomicConstructionSite(coordRes.activeEconomicConstructionSite);
 
     for (const completed of coordRes.completedTasks) {
       this.applyCompletedTaskWorldResult(completed);

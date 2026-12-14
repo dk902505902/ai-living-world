@@ -1,3 +1,4 @@
+import { EconomySnapshot } from '../economy/EconomyTypes';
 import { ActiveInteractablePrompt } from '../interaction/InteractionSystem';
 import { VillageCivilizationSnapshot } from '../future-civilization/VillageCivilizationTypes';
 import { VillagePopulationSummary } from '../npc/DummyVillagerSystem';
@@ -7,6 +8,8 @@ import { VillageDynamicState } from '../world/regions/VillageMapData';
 import { WorldClockSnapshot } from '../world/time/WorldClock';
 import { WeatherSnapshot } from '../world/weather/WeatherTypes';
 import { PerformanceMetrics } from './PerformanceMonitor';
+
+export type VillagePanelTab = 'tasks' | 'economy' | 'market' | 'villagers' | 'chronicle';
 
 export type JoystickSize = 'compact' | 'standard' | 'large';
 
@@ -59,6 +62,7 @@ export interface EngineHudSnapshot {
   villageSummary?: VillagePopulationSummary;
   villageState?: VillageDynamicState;
   villageCivilization?: VillageCivilizationSnapshot;
+  villageEconomy?: EconomySnapshot;
 }
 
 export interface EngineCallbacks {
@@ -72,4 +76,5 @@ export interface EngineCallbacks {
   onToggleSettings: () => void;
   onTransitionState?: (active: boolean, label?: string) => void;
   onOpenCharacterChat?: (characterId: 'mayor' | 'commander') => void;
+  onOpenVillagePanel?: (tab: VillagePanelTab) => void;
 }

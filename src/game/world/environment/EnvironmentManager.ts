@@ -4,6 +4,7 @@ import { WorldRegionId } from '../../core/GameStateTypes';
 import { ResourceTracker } from '../../core/ResourceTracker';
 import { CollisionSystem } from '../../physics/CollisionSystem';
 import { GraphicsQuality } from '../../rendering/GraphicsConfig';
+import { SavedEconomyState } from '../../economy/EconomyTypes';
 import {
   SavedCivilizationState,
   VillageTask,
@@ -31,6 +32,7 @@ export class EnvironmentManager {
   private villageTracker: ResourceTracker | null = null;
   private savedVillageState: VillageDynamicState = { ...DEFAULT_VILLAGE_DYNAMIC_STATE };
   private savedCivilizationState: SavedCivilizationState | undefined;
+  private savedEconomyState: SavedEconomyState | undefined;
   private onVillageTaskCompleted: ((task: VillageTask) => void) | null = null;
 
   constructor(
@@ -102,6 +104,19 @@ export class EnvironmentManager {
     }
   }
 
+  getVillageEconomyState(): SavedEconomyState | undefined {
+    return this.villageRegion
+      ? this.villageRegion.exportEconomyState()
+      : this.savedEconomyState;
+  }
+
+  setVillageEconomyState(saved: SavedEconomyState | undefined): void {
+    this.savedEconomyState = saved;
+    if (this.villageRegion && saved) {
+      this.villageRegion.restoreEconomyState(saved);
+    }
+  }
+
   setOnVillageTaskCompleted(cb: ((task: VillageTask) => void) | null): void {
     this.onVillageTaskCompleted = cb;
     this.villageRegion?.setOnTaskCompleted(cb);
@@ -168,6 +183,9 @@ export class EnvironmentManager {
     village.applyDynamicState(this.savedVillageState);
     if (this.savedCivilizationState) {
       village.restoreCivilizationState(this.savedCivilizationState);
+    }
+    if (this.savedEconomyState) {
+      village.restoreEconomyState(this.savedEconomyState);
     }
     village.setOnTaskCompleted(this.onVillageTaskCompleted);
     this.villageRegion = village;

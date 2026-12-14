@@ -148,6 +148,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
           )}
 
+          {/* Quiet Oakridge Village economy readout (Treasury, Food, Purse) */}
+          {hud.regionId === 'village' && hud.villageEconomy && (
+            <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-slate-300/90 whitespace-nowrap font-mono-num">
+              <span className="text-amber-300">Vault {hud.villageEconomy.treasuryGold}g</span>
+              <span aria-hidden="true" className="text-slate-500">
+                ·
+              </span>
+              <span className="text-emerald-300">Food {hud.villageEconomy.totalFoodUnits}</span>
+              <span aria-hidden="true" className="text-slate-500">
+                ·
+              </span>
+              <span className="text-yellow-200">You {hud.villageEconomy.playerInventory.gold}g</span>
+            </div>
+          )}
+
           {/* Optional live performance metrics when enabled in Settings */}
           {settings.showPerformanceStats && metrics && (
             <div className="mt-1 pt-1 border-t border-white/10 flex items-center gap-2 text-[10px] font-mono-num text-slate-300 whitespace-nowrap">
