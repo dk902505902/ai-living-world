@@ -84,6 +84,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const healthPct = Math.round((hud.health / hud.maxHealth) * 100);
   const staminaPct = Math.round((hud.stamina / hud.maxStamina) * 100);
+  const weatherLabel = hud.clock?.isNight && hud.weather?.label === 'Sunny' ? 'Clear' : hud.weather?.label;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between hud-safe-padding">
@@ -95,12 +96,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         <div
           className={`pointer-events-auto rounded-xl bg-[#0b0d17]/82 border border-amber-200/20 shadow-lg ${
             compactLandscape
-              ? 'max-w-[205px] px-2.5 py-1.5'
-              : 'max-w-[230px] sm:max-w-[260px] px-3.5 py-2.5'
+              ? 'min-w-[195px] max-w-[260px] px-2.5 py-1.5'
+              : 'min-w-[220px] max-w-[290px] sm:max-w-[320px] px-3.5 py-2.5'
           }`}
         >
           <div className="flex items-baseline justify-between gap-2.5">
-            <span className="font-display text-xs sm:text-sm font-semibold text-amber-100 truncate">
+            <span className="font-display text-xs sm:text-sm font-semibold text-amber-100 leading-tight">
               {hud.roomName}
             </span>
             <span className="font-mono-num text-[11px] text-amber-300/90 shrink-0">
@@ -149,7 +150,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <span aria-hidden="true" className="text-slate-500">
                 ·
               </span>
-              <span className="text-sky-200/90 truncate">{hud.weather.label}</span>
+              <span className="text-sky-200/90 truncate">{weatherLabel}</span>
             </div>
           )}
 
@@ -276,8 +277,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {notification && (
         <div
           key={notification.id}
-          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 max-w-[80vw] sm:max-w-md rounded-lg bg-[#0b0d17]/90 border border-amber-300/35 px-3.5 py-2 text-center shadow-xl ${
-            compactLandscape ? 'top-2.5' : 'top-[92px] sm:top-5'
+          className={`pointer-events-none fixed left-1/2 -translate-x-1/2 z-30 max-w-[54vw] sm:max-w-md rounded-lg bg-[#0b0d17]/90 border border-amber-300/35 px-3.5 py-2 text-center shadow-xl ${
+            compactLandscape ? 'bottom-3' : 'bottom-5'
           }`}
         >
           <div className="font-display text-xs sm:text-sm font-semibold text-amber-200">
