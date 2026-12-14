@@ -19,6 +19,10 @@ export interface OutdoorTextureBundle {
   awningSlateCream: THREE.Texture | null;
   windowGlass: THREE.Texture | null;
   lampGlowPool: THREE.Texture | null;
+  wheatField: THREE.Texture | null;
+  dirtCartPath: THREE.Texture | null;
+  hayStraw: THREE.Texture | null;
+  smokePuff: THREE.Texture | null;
 }
 
 function createDeterministicRand(seedInit: number): () => number {
@@ -104,6 +108,10 @@ export function createOutdoorTextures(
       awningSlateCream: null,
       windowGlass: null,
       lampGlowPool: null,
+      wheatField: null,
+      dirtCartPath: null,
+      hayStraw: null,
+      smokePuff: null,
     };
   }
 
@@ -131,6 +139,10 @@ export function createOutdoorTextures(
     awningSlateCream: buildStripedAwningTexture(256, '#3c4a46', '#f2ead9', tracker),
     windowGlass: buildWarmWindowTexture(256, tracker),
     lampGlowPool: buildLampGlowPoolTexture(256, tracker),
+    wheatField: buildWheatFieldTexture(256, tracker),
+    dirtCartPath: buildDirtCartPathTexture(256, tracker),
+    hayStraw: buildHayStrawTexture(256, tracker),
+    smokePuff: buildSmokePuffTexture(128, tracker),
   };
 }
 
@@ -194,7 +206,7 @@ function buildMeadowGrassTexture(size: number, tracker: ResourceTracker): THREE.
 
 /**
  * Paired stylized hand-laid cobblestone PBR set (albedo + bump + roughness).
- * Rounded warm-lilac, dusty-rose, and slate-grey cobbles with dark twilight mortar seams,
+ * Rounded warm sandstone, dove-grey, and cream-ochre cobbles with dark earth mortar seams,
  * mossy tufts, fallen golden leaves, glossy worn stone tops, and deep sculpted bump relief.
  */
 function buildCobblestoneSet(
@@ -241,26 +253,26 @@ function buildCobblestoneSet(
       const h = rowH - pad * 2;
       const radius = Math.min(w, h) * 0.34;
 
-      // Cozy twilight palette: warm rose-sandstone, cool periwinkle-slate, soft cream-stone
+      // Cozy golden-hour palette: sun-baked sandstone, warm dove-grey, soft cream-ochre
       const palette = rand();
-      let cr = 160;
+      let cr = 162;
       let cg = 152;
-      let cb = 166;
+      let cb = 140;
       if (palette < 0.34) {
-        // Warm rosy sandstone cobble
-        cr = 178 + Math.floor(rand() * 24);
-        cg = 154 + Math.floor(rand() * 22);
-        cb = 156 + Math.floor(rand() * 20);
+        // Sun-baked sandstone cobble
+        cr = 184 + Math.floor(rand() * 22);
+        cg = 158 + Math.floor(rand() * 20);
+        cb = 136 + Math.floor(rand() * 18);
       } else if (palette < 0.68) {
-        // Cool lavender-slate cobble
-        cr = 138 + Math.floor(rand() * 26);
-        cg = 142 + Math.floor(rand() * 24);
-        cb = 168 + Math.floor(rand() * 24);
+        // Warm dove-grey slate cobble
+        cr = 148 + Math.floor(rand() * 22);
+        cg = 144 + Math.floor(rand() * 20);
+        cb = 136 + Math.floor(rand() * 18);
       } else {
-        // Warm cream-ochre accent cobble
-        cr = 186 + Math.floor(rand() * 22);
-        cg = 168 + Math.floor(rand() * 20);
-        cb = 148 + Math.floor(rand() * 18);
+        // Cream-ochre accent cobble
+        cr = 194 + Math.floor(rand() * 20);
+        cg = 172 + Math.floor(rand() * 18);
+        cb = 144 + Math.floor(rand() * 16);
       }
 
       const cx = sx + pad + w * 0.5;
@@ -827,6 +839,190 @@ function buildLampGlowPoolTexture(size: number, tracker: ResourceTracker): THREE
   grad.addColorStop(0.32, 'rgba(255, 174, 66, 0.54)');
   grad.addColorStop(0.68, 'rgba(238, 118, 38, 0.18)');
   grad.addColorStop(1, 'rgba(220, 100, 28, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  return finalizeTexture(canvas, 1, 1, tracker, false);
+}
+
+/**
+ * Golden wheat/crop field albedo: dense sunlit stalk strokes, warm golden heads and
+ * dark green undergrowth, tuned to tile across rolling countryside patches.
+ */
+function buildWheatFieldTexture(size: number, tracker: ResourceTracker): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = createDeterministicRand(8643);
+
+  ctx.fillStyle = '#6b6324';
+  ctx.fillRect(0, 0, size, size);
+
+  // Soft glowing crop bands (sun-scorched gold -> ripe amber)
+  for (let i = 0; i < 26; i++) {
+    const y = rand() * size;
+    const g = ctx.createLinearGradient(0, y, 0, y + size * 0.09);
+    g.addColorStop(0, 'rgba(214, 176, 68, 0.34)');
+    g.addColorStop(1, 'rgba(150, 122, 42, 0.1)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y, size, size * 0.09);
+  }
+
+  // Individual golden stalks with lit tips
+  for (let i = 0; i < 1100; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = size * (0.055 + rand() * 0.075);
+    const tilt = (rand() - 0.5) * size * 0.03;
+    ctx.strokeStyle =
+      rand() > 0.55
+        ? 'rgba(250, 214, 116, 0.72)'
+        : rand() > 0.4
+          ? 'rgba(212, 168, 70, 0.62)'
+          : 'rgba(134, 122, 44, 0.56)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + tilt * 0.4, y - len * 0.55, x + tilt, y - len);
+    ctx.stroke();
+
+    // Chunky wheat head
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 226, 138, 0.85)' : 'rgba(228, 186, 84, 0.8)';
+    ctx.beginPath();
+    ctx.ellipse(x + tilt, y - len, size * 0.007, size * 0.019, tilt * 0.02, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Scattered crimson poppies & pale daisies for vivid countryside charm
+  for (let i = 0; i < 26; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const p = rand();
+    ctx.fillStyle =
+      p < 0.45 ? 'rgba(226, 74, 62, 0.85)' : p < 0.75 ? 'rgba(255, 250, 232, 0.8)' : 'rgba(248, 206, 96, 0.8)';
+    ctx.beginPath();
+    ctx.arc(x, y, 2.6 + rand() * 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalizeTexture(canvas, 6, 6, tracker);
+}
+
+/**
+ * Warm sun-baked dirt cart path with twin wheel ruts, trodden grass fringe and pebbles.
+ */
+function buildDirtCartPathTexture(size: number, tracker: ResourceTracker): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = createDeterministicRand(4771);
+
+  ctx.fillStyle = '#c79c68';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 300; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 4 + rand() * 18;
+    ctx.fillStyle =
+      rand() > 0.5 ? 'rgba(176, 134, 88, 0.3)' : 'rgba(230, 200, 158, 0.32)';
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Deep twin wheel ruts running along the path
+  for (const rx of [size * 0.3, size * 0.7]) {
+    const g = ctx.createLinearGradient(rx - size * 0.06, 0, rx + size * 0.06, 0);
+    g.addColorStop(0, 'rgba(150, 110, 70, 0)');
+    g.addColorStop(0.5, 'rgba(132, 94, 58, 0.55)');
+    g.addColorStop(1, 'rgba(150, 110, 70, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(rx - size * 0.06, 0, size * 0.12, size);
+  }
+
+  // Pebbles & small stones
+  for (let i = 0; i < 90; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 1.6 + rand() * 3.4;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(208, 196, 178, 0.85)' : 'rgba(120, 104, 82, 0.8)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * 0.72, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Trodden green grass creeping in from the path edges
+  for (let i = 0; i < 60; i++) {
+    const edge = rand() > 0.5;
+    const x = edge ? rand() * size * 0.1 : size * (0.9 + rand() * 0.1);
+    const y = rand() * size;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(96, 138, 58, 0.5)' : 'rgba(140, 170, 76, 0.4)';
+    ctx.beginPath();
+    ctx.arc(x, y, 3 + rand() * 8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  return finalizeTexture(canvas, 4, 4, tracker);
+}
+
+/**
+ * Bright golden straw texture for haystacks & wheat sheaves.
+ */
+function buildHayStrawTexture(size: number, tracker: ResourceTracker): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = createDeterministicRand(6121);
+
+  ctx.fillStyle = '#c79a3e';
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 760; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const len = size * (0.05 + rand() * 0.14);
+    const angle = (rand() - 0.5) * 0.7;
+    ctx.strokeStyle =
+      rand() > 0.55
+        ? 'rgba(255, 226, 140, 0.8)'
+        : rand() > 0.35
+          ? 'rgba(214, 172, 74, 0.72)'
+          : 'rgba(150, 112, 44, 0.65)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.sin(angle) * len, y - Math.cos(angle) * len);
+    ctx.stroke();
+  }
+
+  return finalizeTexture(canvas, 2, 2, tracker);
+}
+
+/**
+ * Soft neutral chimney-smoke puff sprite (radial falloff, perfectly round, additive-friendly white).
+ */
+function buildSmokePuffTexture(size: number, tracker: ResourceTracker): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.52,
+    size * 0.02,
+    size * 0.5,
+    size * 0.5,
+    size * 0.48
+  );
+  grad.addColorStop(0, 'rgba(255, 252, 245, 0.72)');
+  grad.addColorStop(0.42, 'rgba(232, 230, 226, 0.4)');
+  grad.addColorStop(0.78, 'rgba(210, 210, 214, 0.14)');
+  grad.addColorStop(1, 'rgba(200, 202, 210, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 

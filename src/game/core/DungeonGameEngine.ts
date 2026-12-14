@@ -109,7 +109,7 @@ export class DungeonGameEngine {
       this.renderer = renderer;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.22;
+      renderer.toneMappingExposure = 1.1;
       renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadowsEnabled;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -136,7 +136,7 @@ export class DungeonGameEngine {
       const roomEnv = new RoomEnvironment();
       this.envRenderTarget = pmremGenerator.fromScene(roomEnv, 0.04);
       this.scene.environment = this.envRenderTarget.texture;
-      this.scene.environmentIntensity = 0.42;
+      this.scene.environmentIntensity = 0.5;
       roomEnv.dispose();
       pmremGenerator.dispose();
 
@@ -172,7 +172,12 @@ export class DungeonGameEngine {
       });
 
       // Dynamic Day/Night celestial sky & Weather simulation layers (starts in cozy Golden Twilight 18:45)
-      this.dayNightManager = new DayNightManager(this.tracker, 18.75 * 60);
+      this.dayNightManager = new DayNightManager(
+        this.tracker,
+        17.4 * 60,
+        1,
+        this.settings.graphicsQuality
+      );
       this.weatherManager = new WeatherManager(
         this.tracker,
         this.settings.graphicsQuality,
@@ -835,6 +840,7 @@ export class DungeonGameEngine {
     this.materials.rebuildForResolution(preset.textureSize);
     this.envManager.applyQuality(quality, this.isSoftwareGl);
     this.weatherManager?.setQuality(quality);
+    this.dayNightManager?.applyQuality(quality);
   }
 
   private handleAutoDowngrade = (): void => {

@@ -3,7 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MaterialLibrary } from '../../assets/MaterialLibrary';
 import { ResourceTracker } from '../../core/ResourceTracker';
 import { BoxCollider, CircleCollider } from '../../physics/CollisionSystem';
-import { GraphicsQuality } from '../../rendering/GraphicsConfig';
+import { GRAPHICS_PRESETS, GraphicsQuality } from '../../rendering/GraphicsConfig';
+import { createRadialGlowTexture } from '../../rendering/ProceduralTextures';
 import { InteractableSceneObject } from '../DungeonBuilder';
 import {
   VILLAGE_BUILDINGS,
@@ -15,6 +16,7 @@ import {
   VillageBuildingDef,
 } from '../regions/VillageMapData';
 import { OutdoorWeatherVisualModifiers } from '../weather/WeatherManager';
+import { CountrysideBuilder } from './CountrysideBuilder';
 import { createOutdoorTextures, OutdoorTextureBundle } from './OutdoorMaterials';
 
 export interface BuiltVillageResult {
@@ -83,9 +85,37 @@ export class VillageBuilder {
   private readonly stormFlameMaterial: THREE.MeshStandardMaterial;
   private readonly villagePointLights: THREE.PointLight[] = [];
 
-  private readonly baseMeadowColor = new THREE.Color(0x88b478);
-  private readonly baseCobbleColor = new THREE.Color(0xddd4de);
-  private readonly baseFlagstoneColor = new THREE.Color(0xe6d9cb);
+  // --- Cozy street-life detail (all instanced: grass tufts, path slabs, pennants, produce) ---
+  private readonly grassTuftMat: THREE.MeshStandardMaterial;
+  private readonly grassTuftSunMat: THREE.MeshStandardMaterial;
+  private readonly pathSlabMat: THREE.MeshStandardMaterial;
+  private readonly pennantMat: THREE.MeshStandardMaterial;
+  private readonly verdigrisMat: THREE.MeshStandardMaterial;
+  private readonly produceMat: THREE.MeshStandardMaterial;
+
+  private grassTufts: THREE.InstancedMesh | null = null;
+  private grassTuftsSun: THREE.InstancedMesh | null = null;
+  private pathSlabs: THREE.InstancedMesh | null = null;
+  private pennants: THREE.InstancedMesh | null = null;
+  private marketBarrels: THREE.InstancedMesh | null = null;
+  private marketCrates: THREE.InstancedMesh | null = null;
+  private marketProduce: THREE.InstancedMesh | null = null;
+  private chimneySmoke: THREE.Points | null = null;
+  private chimneySmokeBase: Float32Array = new Float32Array(0);
+  private chimneySmokePhase: Float32Array = new Float32Array(0);
+  private countryside: CountrysideBuilder | null = null;
+
+  private readonly maxGrassCount = 760;
+  private readonly maxSlabCount = 130;
+  private readonly maxPennantCount = 72;
+  private grassLushBase = 0;
+  private grassSunBase = 0;
+  private slabBase = 0;
+  private pennantBase = 0;
+
+  private readonly baseMeadowColor = new THREE.Color(0x6fa45c);
+  private readonly baseCobbleColor = new THREE.Color(0xbfb2a2);
+  private readonly baseFlagstoneColor = new THREE.Color(0xdccbb6);
   private readonly snowTint = new THREE.Color(0xe6f0fb);
   private readonly frostTint = new THREE.Color(0xd4e6f8);
 
@@ -157,7 +187,7 @@ export class VillageBuilder {
     // Chunky ashlar stone masonry with sculpted mortar bump depth
     this.stoneMasonryMaterial = tracker.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0xc8c4d2,
+        color: 0xd9cfc4,
         map: this.textures.stoneMasonry ?? null,
         bumpMap: this.textures.stoneMasonryBump ?? null,
         bumpScale: 0.24,
@@ -168,7 +198,7 @@ export class VillageBuilder {
 
     this.copingStoneMaterial = tracker.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0xb7b4c4,
+        color: 0xc7bdb0,
         bumpMap: this.textures.stoneMasonryBump ?? null,
         bumpScale: 0.08,
         roughness: 0.8,
@@ -211,16 +241,16 @@ export class VillageBuilder {
 
     // Lush layered foliage palette (deep forest base -> rich mid green -> sunlit olive-gold tops)
     this.broadleafLowerMat = tracker.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x25562e, roughness: 0.86, metalness: 0.02 })
+      new THREE.MeshStandardMaterial({ color: 0x2a6330, roughness: 0.86, metalness: 0.02 })
     );
     this.broadleafMidMat = tracker.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x3d7c37, roughness: 0.82, metalness: 0.02 })
+      new THREE.MeshStandardMaterial({ color: 0x47893a, roughness: 0.82, metalness: 0.02 })
     );
     this.broadleafTopMat = tracker.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x6ca240, roughness: 0.78, metalness: 0.02 })
+      new THREE.MeshStandardMaterial({ color: 0x86b94c, roughness: 0.78, metalness: 0.02 })
     );
     this.coniferMat = tracker.trackMaterial(
-      new THREE.MeshStandardMaterial({ color: 0x22515c, roughness: 0.84, metalness: 0.03 })
+      new THREE.MeshStandardMaterial({ color: 0x2b6152, roughness: 0.84, metalness: 0.03 })
     );
     this.ivyDarkMat = tracker.trackMaterial(
       new THREE.MeshStandardMaterial({ color: 0x356b2a, roughness: 0.86, metalness: 0.02 })
@@ -292,6 +322,73 @@ export class VillageBuilder {
       })
     );
 
+    // Lush stylized grass tufts along path edges, curbs & stone crevices
+    this.grassTuftMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x3d752a,
+        emissive: 0x0a1706,
+        emissiveIntensity: 0.22,
+        roughness: 0.9,
+        metalness: 0.0,
+        flatShading: true,
+      })
+    );
+    this.grassTuftSunMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x6f9c3a,
+        emissive: 0x141f05,
+        emissiveIntensity: 0.24,
+        roughness: 0.86,
+        metalness: 0.0,
+        flatShading: true,
+      })
+    );
+
+    // Chunky pale sandstone paving slabs scattered over the cobble lanes
+    this.pathSlabMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xb3a48e,
+        map: this.textures.flagstone ?? null,
+        bumpMap: this.textures.stoneMasonryBump ?? null,
+        bumpScale: 0.1,
+        roughness: 0.7,
+        metalness: 0.05,
+        flatShading: true,
+      })
+    );
+
+    // Colorful festival pennants strung overhead (per-instance color via instanceColor)
+    this.pennantMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        roughness: 0.72,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+        flatShading: true,
+      })
+    );
+
+    // Weathered verdigris green copper domes for gate towers
+    this.verdigrisMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x4d9b7a,
+        roughness: 0.56,
+        metalness: 0.3,
+        flatShading: true,
+      })
+    );
+
+    this.produceMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x2a1a02,
+        emissiveIntensity: 0.32,
+        roughness: 0.46,
+        metalness: 0.02,
+        flatShading: true,
+      })
+    );
+
     // Sculpted bulging oak barrel profile (LatheGeometry)
     this.barrelGeo = tracker.trackGeometry(
       new THREE.LatheGeometry(
@@ -346,6 +443,10 @@ export class VillageBuilder {
     this.buildGatesAndPerimeter(root, this.staticBoxes);
     this.buildLanternsAndStormWatch(root, circles);
     this.buildStorybookFoliage(root, circles);
+    this.buildCozyStreetDetails(root);
+    this.buildDomedGateTowers(root, this.staticBoxes);
+    this.buildChimneySmoke(root);
+    this.buildCountryside(root, initialQuality);
     this.buildVillageInteractables(root, interactables, circles);
     this.buildDistantMountains(root);
 
@@ -554,7 +655,7 @@ export class VillageBuilder {
    */
   private buildGroundAndCobbleTown(root: THREE.Group): void {
     // Outer lush meadow beyond the stone perimeter walls
-    const outerMeadow = new THREE.Mesh(new THREE.PlaneGeometry(185, 185), this.meadowMaterial);
+    const outerMeadow = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), this.meadowMaterial);
     outerMeadow.rotation.x = -Math.PI / 2;
     outerMeadow.position.y = -0.02;
     outerMeadow.receiveShadow = true;
@@ -2822,13 +2923,29 @@ export class VillageBuilder {
         tower.receiveShadow = true;
         g.add(tower);
 
-        const cap = new THREE.Mesh(
-          new THREE.ConeGeometry(1.65, 1.5, 4),
+        const cornice = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.42, 1.3, 0.32, 10),
           this.copingStoneMaterial
         );
-        cap.rotation.y = Math.PI / 4;
-        cap.position.set(sx, 6.1, 0);
-        g.add(cap);
+        cornice.position.set(sx, 5.92, 0);
+        g.add(cornice);
+
+        // Weathered verdigris copper dome (storybook green-roofed gatehouse)
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(1.32, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+          this.verdigrisMat
+        );
+        dome.position.set(sx, 6.05, 0);
+        dome.castShadow = true;
+        g.add(dome);
+
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), this.verdigrisMat);
+        finial.position.set(sx, 7.4, 0);
+        g.add(finial);
+
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.62, 6), this.verdigrisMat);
+        spire.position.set(sx, 7.78, 0);
+        g.add(spire);
 
         const lamp = new THREE.Mesh(
           new THREE.BoxGeometry(0.38, 0.5, 0.38),
@@ -2998,9 +3115,13 @@ export class VillageBuilder {
     this.lampSparkleMaterial = this.tracker.trackMaterial(
       new THREE.PointsMaterial({
         color: 0xffdf86,
-        size: 0.17,
+        map: this.tracker.trackTexture(
+          createRadialGlowTexture('rgba(255, 246, 214, 1)', 'rgba(255, 196, 102, 0.45)')
+        ),
+        size: 0.3,
         transparent: true,
         opacity: 0.82,
+        alphaTest: 0.01,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
@@ -3220,6 +3341,544 @@ export class VillageBuilder {
     );
   }
 
+  /**
+   * Cozy street-level detail pass — every repeated element is a THREE.InstancedMesh so the
+   * whole upgrade costs just a handful of draw calls on mobile:
+   * - Lush grass tufts along curbs, garden beds, wall bases & stone crevices
+   * - Chunky pale sandstone paving slabs scattered across lanes & plazas
+   * - Colorful festival pennant strings strung overhead through the marketplace
+   * - Banded barrels, wooden crates & glowing produce clustered around the stalls
+   */
+  private buildCozyStreetDetails(root: THREE.Group): void {
+    const group = new THREE.Group();
+    group.name = 'CozyStreetDetails';
+
+    let seed = 4931;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // ---- Grass tufts -------------------------------------------------------
+    const tuftGeo = this.tracker.trackGeometry(this.createGrassTuftGeometry());
+    const tuftSpots: Array<[number, number, number]> = [];
+
+    // Along both sides of the main north-south avenue & spawn approach
+    for (let z = 12.5; z <= 38.5; z += 0.82) {
+      for (const side of [-1, 1]) {
+        tuftSpots.push([side * (4.15 + rand() * 0.55), z + (rand() - 0.5) * 0.5, 0.72 + rand() * 0.7]);
+      }
+    }
+    // Garden bed stone rims
+    const gardenBeds = [
+      [-29.0, 26.5, 9.5, 8.0],
+      [29.0, 26.5, 9.5, 8.0],
+      [-33.5, -26.0, 10.5, 10.5],
+      [33.5, -26.0, 10.5, 10.5],
+      [35.5, 6.5, 6.5, 6.0],
+    ];
+    for (const [bx, bz, bw, bd] of gardenBeds) {
+      const perimeter = Math.floor((bw + bd) * 1.4);
+      for (let i = 0; i < perimeter; i++) {
+        const edge = i % 4;
+        const t = rand();
+        const x = edge < 2 ? bx + (t - 0.5) * bw : bx + (edge === 2 ? -0.42 : 0.42) * bw;
+        const z = edge >= 2 ? bz + (t - 0.5) * bd : bz + (edge === 0 ? -0.42 : 0.42) * bd;
+        tuftSpots.push([x + (rand() - 0.5) * 0.3, z + (rand() - 0.5) * 0.3, 0.7 + rand() * 0.65]);
+      }
+    }
+    // Base of the perimeter stone walls & terraces
+    for (let z = -33; z <= 41; z += 1.35) {
+      tuftSpots.push([-41.5 + rand() * 0.5, z + (rand() - 0.5) * 0.6, 0.75 + rand() * 0.7]);
+      tuftSpots.push([41.5 - rand() * 0.5, z + (rand() - 0.5) * 0.6, 0.75 + rand() * 0.7]);
+    }
+    // Tucked into the terrace alcoves & town square ring
+    for (let i = 0; i < 90; i++) {
+      const angle = rand() * Math.PI * 2;
+      const radius = 6.5 + rand() * 9.5;
+      tuftSpots.push([
+        Math.cos(angle) * radius,
+        4.0 + Math.sin(angle) * radius * 0.82,
+        0.6 + rand() * 0.6,
+      ]);
+    }
+
+    const totalGrass = Math.min(this.maxGrassCount, tuftSpots.length);
+    const lushCount = Math.ceil(totalGrass * 0.62);
+    const sunCount = totalGrass - lushCount;
+
+    this.grassTufts = new THREE.InstancedMesh(tuftGeo, this.grassTuftMat, lushCount);
+    this.grassTuftsSun = new THREE.InstancedMesh(tuftGeo, this.grassTuftSunMat, sunCount);
+    this.grassTufts.name = 'GrassTuftsLush';
+    this.grassTuftsSun.name = 'GrassTuftsSunlit';
+    for (const inst of [this.grassTufts, this.grassTuftsSun]) {
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      inst.frustumCulled = false;
+    }
+
+    const dummy = new THREE.Object3D();
+    let lushIdx = 0;
+    let sunIdx = 0;
+    for (let i = 0; i < totalGrass; i++) {
+      const [x, z, s] = tuftSpots[i];
+      dummy.position.set(x, 0.02, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(s * 0.8, s * (0.6 + rand() * 0.5), s * 0.8);
+      dummy.updateMatrix();
+      if (i % 3 === 0) {
+        this.grassTuftsSun.setMatrixAt(sunIdx++, dummy.matrix);
+      } else {
+        this.grassTufts.setMatrixAt(lushIdx++, dummy.matrix);
+      }
+    }
+    this.grassTufts.count = lushIdx;
+    this.grassTuftsSun.count = sunIdx;
+    this.grassLushBase = lushIdx;
+    this.grassSunBase = sunIdx;
+    this.grassTufts.instanceMatrix.needsUpdate = true;
+    this.grassTuftsSun.instanceMatrix.needsUpdate = true;
+    this.grassTufts.computeBoundingSphere();
+    this.grassTuftsSun.computeBoundingSphere();
+    group.add(this.grassTufts, this.grassTuftsSun);
+
+    // ---- Embedded sandstone flagstones (subtle repairs in the cobbles) ----
+    const slabGeo = this.tracker.trackGeometry(
+      new THREE.CylinderGeometry(0.34, 0.4, 0.055, 8)
+    );
+    this.pathSlabs = new THREE.InstancedMesh(slabGeo, this.pathSlabMat, this.maxSlabCount);
+    this.pathSlabs.name = 'PlazaPathSlabs';
+    this.pathSlabs.castShadow = false;
+    this.pathSlabs.receiveShadow = true;
+    this.pathSlabs.frustumCulled = false;
+    for (let i = 0; i < this.maxSlabCount; i++) {
+      let x: number;
+      let z: number;
+      if (i % 3 === 0) {
+        // Main avenue
+        x = (rand() - 0.5) * 6.6;
+        z = -6 + rand() * 45;
+      } else if (i % 3 === 1) {
+        // Town square & town hall forecourt
+        const angle = rand() * Math.PI * 2;
+        const radius = rand() * 11.5;
+        x = Math.cos(angle) * radius;
+        z = 4 + Math.sin(angle) * radius * 0.8;
+      } else {
+        // Marketplace plaza
+        x = -26 + rand() * 15;
+        z = -10 + rand() * 17;
+      }
+      dummy.position.set(x, 0.048, z);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      const sx = 0.9 + rand() * 0.8;
+      const sz = 0.85 + rand() * 0.75;
+      dummy.scale.set(sx, 1, sz);
+      dummy.updateMatrix();
+      this.pathSlabs.setMatrixAt(i, dummy.matrix);
+    }
+    this.pathSlabs.instanceMatrix.needsUpdate = true;
+    this.slabBase = this.maxSlabCount;
+    this.pathSlabs.computeBoundingSphere();
+    group.add(this.pathSlabs);
+
+    // ---- Festival pennants ------------------------------------------------
+    const pennantGeo = this.tracker.trackGeometry(this.createPennantGeometry());
+    this.pennants = new THREE.InstancedMesh(pennantGeo, this.pennantMat, this.maxPennantCount);
+    this.pennants.name = 'MarketPennantStrings';
+    this.pennants.castShadow = false;
+    this.pennants.frustumCulled = false;
+
+    const pennantColors = [0xf59e0b, 0xef4444, 0x3b82f6, 0x10b981, 0xe879f9, 0xfacc15];
+    const strings = [
+      { ax: -26.4, az: -8.8, bx: -26.4, bz: 7.0, y: 5.4, sag: 0.9, count: 12 },
+      { ax: -27.0, az: -1.0, bx: -12.6, bz: -1.0, y: 5.15, sag: 0.7, count: 11 },
+      { ax: -4.4, az: 23.6, bx: 4.4, bz: 23.6, y: 5.9, sag: 0.5, count: 8 },
+      { ax: -4.4, az: 15.6, bx: 4.4, bz: 15.6, y: 5.7, sag: 0.5, count: 8 },
+      { ax: -10.2, az: -9.9, bx: 10.2, bz: -9.9, y: 6.1, sag: 0.8, count: 11 },
+    ];
+
+    const ropeVertices: number[] = [];
+    const color = new THREE.Color();
+    let pIdx = 0;
+    for (let sIdx = 0; sIdx < strings.length; sIdx++) {
+      const str = strings[sIdx];
+      const dx = str.bx - str.ax;
+      const dz = str.bz - str.az;
+      const len = Math.hypot(dx, dz) || 1;
+      const yaw = Math.atan2(-dz, dx);
+
+      let prevX = 0;
+      let prevY = 0;
+      let prevZ = 0;
+      for (let k = 0; k <= str.count; k++) {
+        const t = k / str.count;
+        const x = str.ax + dx * t;
+        const z = str.az + dz * t;
+        const y = str.y - str.sag * 4 * t * (1 - t);
+        if (k > 0) {
+          ropeVertices.push(prevX, prevY, prevZ, x, y, z);
+        }
+        prevX = x;
+        prevY = y;
+        prevZ = z;
+        if (k === 0 || k === str.count) continue;
+
+        dummy.position.set(x, y - 0.03, z);
+        dummy.rotation.set(0, yaw, 0);
+        const s = 0.8 + rand() * 0.24;
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        this.pennants.setMatrixAt(pIdx, dummy.matrix);
+        color.setHex(pennantColors[(pIdx + sIdx) % pennantColors.length]);
+        this.pennants.setColorAt(pIdx, color);
+        pIdx++;
+      }
+    }
+    this.pennants.count = pIdx;
+    this.pennantBase = pIdx;
+    this.pennants.instanceMatrix.needsUpdate = true;
+    if (this.pennants.instanceColor) this.pennants.instanceColor.needsUpdate = true;
+    this.pennants.computeBoundingSphere();
+    group.add(this.pennants);
+
+    const ropeGeo = this.tracker.trackGeometry(new THREE.BufferGeometry());
+    ropeGeo.setAttribute('position', new THREE.Float32BufferAttribute(ropeVertices, 3));
+    const ropeMat = this.tracker.trackMaterial(
+      new THREE.LineBasicMaterial({ color: 0x6a5238 })
+    );
+    const ropes = new THREE.LineSegments(ropeGeo, ropeMat);
+    ropes.name = 'PennantRopes';
+    group.add(ropes);
+
+    // ---- Instanced barrels, crates & glowing produce ----------------------
+    const barrelSpots: Array<[number, number, number]> = [
+      [-25.6, -6.5, 0.98], [-24.4, -7.1, 0.86], [-22.4, 4.4, 1.02],
+      [-19.0, 5.7, 0.9], [-16.1, -6.9, 0.95], [-14.9, 8.2, 0.88],
+      [19.4, 10.7, 0.94], [20.7, 10.2, 1.04], [-11.8, 16.2, 0.9],
+      [12.6, 16.0, 0.96], [-12.7, 25.5, 0.92], [13.5, 25.2, 0.9],
+      [-6.9, 34.6, 0.88], [7.1, 34.4, 0.9],
+    ];
+    this.marketBarrels = new THREE.InstancedMesh(
+      this.barrelGeo,
+      this.woodPlankMaterial,
+      barrelSpots.length
+    );
+    this.marketBarrels.name = 'MarketBarrelCluster';
+    barrelSpots.forEach(([x, z, s], i) => {
+      dummy.position.set(x, 0, z);
+      dummy.rotation.set(0, i * 1.13, 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      this.marketBarrels!.setMatrixAt(i, dummy.matrix);
+    });
+    this.marketBarrels.instanceMatrix.needsUpdate = true;
+    this.marketBarrels.castShadow = false;
+    this.marketBarrels.receiveShadow = true;
+    this.marketBarrels.computeBoundingSphere();
+    group.add(this.marketBarrels);
+
+    const crateSpots: Array<[number, number, number]> = [
+      [-22.9, -6.2, 0.9], [-21.7, 3.5, 0.82], [-17.5, 5.0, 0.94],
+      [-16.3, -7.5, 0.86], [19.8, 9.6, 0.9], [-12.9, 15.4, 0.84],
+      [13.9, 15.8, 0.88], [-13.6, 24.7, 0.82], [14.2, 24.6, 0.86],
+      [-19.7, -7.3, 0.8], [-15.2, -1.8, 0.76], [16.9, 11.4, 0.8],
+    ];
+    const crateGeo = this.tracker.trackGeometry(new THREE.BoxGeometry(0.78, 0.6, 0.78));
+    this.marketCrates = new THREE.InstancedMesh(
+      crateGeo,
+      this.woodPlankMaterial,
+      crateSpots.length
+    );
+    this.marketCrates.name = 'MarketCrateCluster';
+    crateSpots.forEach(([x, z, s], i) => {
+      dummy.position.set(x, 0.3 * s, z);
+      dummy.rotation.set(0, i * 0.77, 0);
+      dummy.scale.setScalar(s);
+      dummy.updateMatrix();
+      this.marketCrates!.setMatrixAt(i, dummy.matrix);
+    });
+    this.marketCrates.instanceMatrix.needsUpdate = true;
+    this.marketCrates.castShadow = false;
+    this.marketCrates.receiveShadow = true;
+    this.marketCrates.computeBoundingSphere();
+    group.add(this.marketCrates);
+
+    const produceGeo = this.tracker.trackGeometry(new THREE.IcosahedronGeometry(0.16, 0));
+    const produceCount = crateSpots.length * 4;
+    this.marketProduce = new THREE.InstancedMesh(produceGeo, this.produceMat, produceCount);
+    this.marketProduce.name = 'MarketProduceCluster';
+    const produceColors = [0xf5c518, 0xe8442f, 0x7fc341, 0xf08a2e];
+    for (let i = 0; i < produceCount; i++) {
+      const [cx, cz, cs] = crateSpots[i % crateSpots.length];
+      const ring = i % 4;
+      const angle = (ring / 4) * Math.PI * 2 + (i * 0.7) % 1;
+      dummy.position.set(
+        cx + Math.cos(angle) * 0.22 * cs,
+        0.62 * cs + (ring % 2) * 0.05,
+        cz + Math.sin(angle) * 0.22 * cs
+      );
+      dummy.rotation.set(i * 0.6, i * 0.9, 0);
+      const ps = 0.86 + ((i * 13) % 7) * 0.05;
+      dummy.scale.setScalar(ps);
+      dummy.updateMatrix();
+      this.marketProduce.setMatrixAt(i, dummy.matrix);
+      color.setHex(produceColors[i % produceColors.length]);
+      this.marketProduce.setColorAt(i, color);
+    }
+    this.marketProduce.instanceMatrix.needsUpdate = true;
+    if (this.marketProduce.instanceColor) this.marketProduce.instanceColor.needsUpdate = true;
+    this.marketProduce.castShadow = false;
+    this.marketProduce.frustumCulled = false;
+    group.add(this.marketProduce);
+
+    // ---- Wooden hand carts loaded with market goods ----------------------
+    const sackMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xc7a878,
+        roughness: 0.96,
+        flatShading: true,
+      })
+    );
+    const cartSpots: Array<[number, number, number]> = [
+      [-21.2, -2.4, 0.9],
+      [17.6, 7.6, -0.7],
+      [-6.4, 13.2, 2.4],
+    ];
+    for (const [cx, cz, yaw] of cartSpots) {
+      const cart = new THREE.Group();
+      cart.position.set(cx, 0, cz);
+      cart.rotation.y = yaw;
+
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.14, 1.12), this.woodPlankMaterial);
+      bed.position.y = 0.62;
+      bed.castShadow = true;
+      cart.add(bed);
+
+      for (const side of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.32, 0.08), this.woodPlankMaterial);
+        rail.position.set(0, 0.82, side * 0.54);
+        cart.add(rail);
+        const end = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.32, 1.12), this.woodPlankMaterial);
+        end.position.set(side * 1.02, 0.82, 0);
+        cart.add(end);
+
+        const wheel = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.46, 0.46, 0.12, 10),
+          this.darkTimberMaterial
+        );
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(0.18, 0.46, side * 0.66);
+        wheel.castShadow = true;
+        cart.add(wheel);
+
+        const shaft = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.09, 0.09), this.woodPlankMaterial);
+        shaft.position.set(1.55, 0.5, side * 0.3);
+        shaft.rotation.z = -0.12;
+        cart.add(shaft);
+      }
+
+      // A few sacks & produce baskets riding in the cart bed
+      const sack = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.42, 0.5), sackMat);
+      sack.position.set(-0.4, 0.86, 0.1);
+      sack.rotation.y = 0.4;
+      cart.add(sack);
+      const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.22, 0.3, 8), this.woodPlankMaterial);
+      basket.position.set(0.45, 0.83, -0.05);
+      cart.add(basket);
+
+      group.add(cart);
+    }
+
+    root.add(group);
+  }
+
+  private createGrassTuftGeometry(): THREE.BufferGeometry {
+    const parts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 7; i++) {
+      const blade = new THREE.ConeGeometry(0.032, 0.4 + (i % 3) * 0.13, 3);
+      const angle = (i / 7) * Math.PI * 2;
+      blade.translate(Math.cos(angle) * 0.1, 0.2, Math.sin(angle) * 0.1);
+      blade.rotateZ((i % 2 === 0 ? 1 : -1) * 0.19);
+      parts.push(blade);
+    }
+    const merged = mergeGeometries(parts, false) ?? new THREE.BufferGeometry();
+    for (const p of parts) p.dispose();
+    return merged;
+  }
+
+  private createPennantGeometry(): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([0, 0, 0, 0.3, 0, 0, 0.15, -0.46, 0], 3)
+    );
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1, 0, 0, 1, 0, 0, 1], 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 0.5, 0], 2));
+    geo.computeBoundingSphere();
+    return geo;
+  }
+
+  /**
+   * Round stone gate towers capped with weathered verdigris copper domes
+   * (matches the green-domed medieval towers in the reference art).
+   */
+  private buildDomedGateTowers(root: THREE.Group, boxes: BoxCollider[]): void {
+    const group = new THREE.Group();
+    group.name = 'GreenDomedGateTowers';
+
+    const towerSpots = [
+      { x: -10.6, z: 40.6 },
+      { x: 10.6, z: 40.6 },
+      { x: -10.6, z: -33.9 },
+      { x: 10.6, z: -33.9 },
+    ];
+
+    for (const spot of towerSpots) {
+      const g = new THREE.Group();
+      g.position.set(spot.x, 0, spot.z);
+
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.05, 2.35, 7.4, 10),
+        this.stoneMasonryMaterial
+      );
+      shaft.position.y = 3.7;
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      g.add(shaft);
+
+      const cornice = new THREE.Mesh(
+        new THREE.CylinderGeometry(2.42, 2.28, 0.4, 10),
+        this.copingStoneMaterial
+      );
+      cornice.position.y = 7.5;
+      cornice.castShadow = true;
+      g.add(cornice);
+
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(2.34, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        this.verdigrisMat
+      );
+      dome.position.y = 7.62;
+      dome.castShadow = true;
+      g.add(dome);
+
+      const finial = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28, 8, 6),
+        this.verdigrisMat
+      );
+      finial.position.y = 10.05;
+      g.add(finial);
+
+      const spire = new THREE.Mesh(
+        new THREE.ConeGeometry(0.16, 0.95, 6),
+        this.verdigrisMat
+      );
+      spire.position.y = 10.72;
+      g.add(spire);
+
+      // Arched timber door + glowing transom facing the plaza
+      const door = new THREE.Mesh(
+        new THREE.BoxGeometry(1.2, 2.1, 0.3),
+        this.darkTimberMaterial
+      );
+      door.position.set(0, 1.15, 2.2);
+      g.add(door);
+
+      const lamp = new THREE.Mesh(
+        new THREE.BoxGeometry(0.34, 0.42, 0.24),
+        this.lanternGlowMaterial
+      );
+      lamp.position.set(0, 3.0, 2.32);
+      g.add(lamp);
+
+      for (const wy of [4.4, 5.9]) {
+        const window = new THREE.Mesh(
+          new THREE.BoxGeometry(0.42, 0.62, 0.2),
+          this.windowGlowMaterial
+        );
+        window.position.set(0, wy, 2.25);
+        g.add(window);
+      }
+
+      const pool = new THREE.Mesh(new THREE.PlaneGeometry(5.4, 4.6), this.lampPoolMaterial);
+      pool.rotation.x = -Math.PI / 2;
+      pool.position.set(0, 0.06, 3.1);
+      g.add(pool);
+
+      group.add(g);
+      boxes.push({
+        minX: spot.x - 2.3,
+        maxX: spot.x + 2.3,
+        minZ: spot.z - 2.3,
+        maxZ: spot.z + 2.3,
+      });
+    }
+
+    root.add(group);
+  }
+
+  /**
+   * Soft chimney smoke: a single Points draw call drifting above the town chimneys.
+   */
+  private buildChimneySmoke(root: THREE.Group): void {
+    const base: number[] = [];
+    const phase: number[] = [];
+
+    for (const def of VILLAGE_BUILDINGS) {
+      if (def.style === 'commander_hq') continue;
+      const chimX = -def.width * 0.5 - 0.12;
+      const chimZ = -def.depth * 0.14;
+      const cos = Math.cos(def.rotationY);
+      const sin = Math.sin(def.rotationY);
+      const wx = def.x + chimX * cos + chimZ * sin;
+      const wz = def.z - chimX * sin + chimZ * cos;
+      const topY = 0.8 + def.wallHeight + def.roofHeight + 1.55;
+      for (let p = 0; p < 3; p++) {
+        base.push(wx, topY, wz);
+        phase.push(p / 3 + (def.x + def.z) * 0.01);
+      }
+    }
+
+    if (base.length === 0) return;
+    this.chimneySmokeBase = new Float32Array(base);
+    this.chimneySmokePhase = new Float32Array(phase);
+
+    const geo = this.tracker.trackGeometry(new THREE.BufferGeometry());
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(base), 3));
+    const mat = this.tracker.trackMaterial(
+      new THREE.PointsMaterial({
+        color: 0xe6e0d6,
+        map: this.textures.smokePuff ?? null,
+        size: 0.72,
+        transparent: true,
+        opacity: 0.3,
+        depthWrite: false,
+        sizeAttenuation: true,
+      })
+    );
+    this.chimneySmoke = new THREE.Points(geo, mat);
+    this.chimneySmoke.name = 'ChimneySmoke';
+    this.chimneySmoke.frustumCulled = false;
+    root.add(this.chimneySmoke);
+  }
+
+  private buildCountryside(root: THREE.Group, initialQuality: GraphicsQuality): void {
+    this.countryside = new CountrysideBuilder(
+      this.tracker,
+      this.textures,
+      {
+        meadow: this.meadowMaterial,
+        stoneMasonry: this.stoneMasonryMaterial,
+        copingStone: this.copingStoneMaterial,
+        woodPlank: this.woodPlankMaterial,
+        darkTimber: this.darkTimberMaterial,
+      },
+      initialQuality
+    );
+    this.countryside.build(root, initialQuality);
+  }
+
   private buildVillageInteractables(
     root: THREE.Group,
     out: InteractableSceneObject[],
@@ -3354,37 +4013,37 @@ export class VillageBuilder {
 
     const farMat = this.tracker.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0x3b3e66,
+        color: 0x92a8c6,
         roughness: 0.96,
         flatShading: true,
       })
     );
     const midMat = this.tracker.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0x2d4a46,
+        color: 0x7a9c86,
         roughness: 0.94,
         flatShading: true,
       })
     );
     const snowCapMat = this.tracker.trackMaterial(
       new THREE.MeshStandardMaterial({
-        color: 0xcfd6ec,
+        color: 0xe4ebf5,
         roughness: 0.88,
         flatShading: true,
       })
     );
 
     const peaks = [
-      { x: -64, z: -72, r: 26, h: 36, snow: true },
-      { x: -24, z: -80, r: 30, h: 42, snow: true },
-      { x: 24, z: -82, r: 32, h: 44, snow: true },
-      { x: 66, z: -68, r: 28, h: 35, snow: true },
-      { x: -78, z: -18, r: 26, h: 30, snow: false },
-      { x: 78, z: -14, r: 26, h: 32, snow: false },
-      { x: -74, z: 42, r: 24, h: 25, snow: false },
-      { x: 74, z: 42, r: 24, h: 26, snow: false },
-      { x: -38, z: -62, r: 20, h: 18, snow: false },
-      { x: 42, z: -60, r: 20, h: 19, snow: false },
+      { x: -92, z: -132, r: 30, h: 26, snow: true },
+      { x: -34, z: -144, r: 34, h: 30, snow: true },
+      { x: 34, z: -148, r: 36, h: 32, snow: true },
+      { x: 96, z: -128, r: 32, h: 26, snow: true },
+      { x: -124, z: -26, r: 28, h: 20, snow: false },
+      { x: 124, z: -20, r: 28, h: 21, snow: false },
+      { x: -120, z: 62, r: 26, h: 18, snow: false },
+      { x: 120, z: 62, r: 26, h: 19, snow: false },
+      { x: -56, z: -112, r: 24, h: 14, snow: false },
+      { x: 60, z: -110, r: 24, h: 15, snow: false },
     ];
 
     for (const p of peaks) {
@@ -3409,22 +4068,45 @@ export class VillageBuilder {
   }
 
   private updateAnimatedProps(elapsed: number): void {
-    if (!this.lampSparkles || !this.lampSparkles.visible) return;
-    const attr = this.lampSparkles.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const count = this.lampSparklePhase.length;
-    for (let i = 0; i < count; i++) {
-      const p = this.lampSparklePhase[i];
-      const bx = this.lampSparkleBase[i * 3];
-      const by = this.lampSparkleBase[i * 3 + 1];
-      const bz = this.lampSparkleBase[i * 3 + 2];
-      attr.setXYZ(
-        i,
-        bx + Math.sin(elapsed * 1.4 + p) * 0.24,
-        by + Math.sin(elapsed * 1.9 + p * 1.3) * 0.3,
-        bz + Math.cos(elapsed * 1.3 + p) * 0.24
-      );
+    this.countryside?.update(elapsed);
+
+    if (this.lampSparkles && this.lampSparkles.visible) {
+      const attr = this.lampSparkles.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const count = this.lampSparklePhase.length;
+      for (let i = 0; i < count; i++) {
+        const p = this.lampSparklePhase[i];
+        const bx = this.lampSparkleBase[i * 3];
+        const by = this.lampSparkleBase[i * 3 + 1];
+        const bz = this.lampSparkleBase[i * 3 + 2];
+        attr.setXYZ(
+          i,
+          bx + Math.sin(elapsed * 1.4 + p) * 0.24,
+          by + Math.sin(elapsed * 1.9 + p * 1.3) * 0.3,
+          bz + Math.cos(elapsed * 1.3 + p) * 0.24
+        );
+      }
+      attr.needsUpdate = true;
     }
-    attr.needsUpdate = true;
+
+    // Gentle chimney smoke rising and dissolving above the rooftops (1 draw call)
+    if (this.chimneySmoke && this.chimneySmoke.visible) {
+      const attr = this.chimneySmoke.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const count = this.chimneySmokePhase.length;
+      for (let i = 0; i < count; i++) {
+        const phase = this.chimneySmokePhase[i];
+        const bx = this.chimneySmokeBase[i * 3];
+        const by = this.chimneySmokeBase[i * 3 + 1];
+        const bz = this.chimneySmokeBase[i * 3 + 2];
+        const cycle = (elapsed * 0.11 + phase) % 1;
+        attr.setXYZ(
+          i,
+          bx + Math.sin(elapsed * 0.7 + phase * 9) * 0.32 * cycle,
+          by + cycle * 2.6,
+          bz + Math.cos(elapsed * 0.55 + phase * 7) * 0.3 * cycle
+        );
+      }
+      attr.needsUpdate = true;
+    }
   }
 
   private applyWeatherAndNight(mods: OutdoorWeatherVisualModifiers): void {
@@ -3463,15 +4145,15 @@ export class VillageBuilder {
     );
     this.windowGlowMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.85, 2.25, duskGlow);
     this.signGlowMaterial.emissiveIntensity = THREE.MathUtils.lerp(0.55, 1.45, duskGlow);
-    this.lampPoolMaterial.opacity = THREE.MathUtils.lerp(0.32, 0.84, duskGlow);
+    this.lampPoolMaterial.opacity = THREE.MathUtils.lerp(0.16, 0.74, duskGlow);
 
     if (this.lampSparkleMaterial) {
       this.lampSparkleMaterial.opacity = THREE.MathUtils.lerp(0.38, 0.94, duskGlow);
     }
 
     const lightPower = THREE.MathUtils.lerp(
-      this.stormWatchActive ? 14 : 9.5,
-      34,
+      this.stormWatchActive ? 12 : 8,
+      30,
       duskGlow
     );
     for (const pt of this.villagePointLights) {
@@ -3480,6 +4162,7 @@ export class VillageBuilder {
   }
 
   private applyQuality(quality: GraphicsQuality, isSoftwareGl: boolean): void {
+    const preset = GRAPHICS_PRESETS[quality];
     const allowLights = quality !== 'performance' && !isSoftwareGl;
     const maxLights = quality === 'high' ? this.villagePointLights.length : 4;
     this.villagePointLights.forEach((pt, idx) => {
@@ -3488,5 +4171,28 @@ export class VillageBuilder {
     if (this.lampSparkles) {
       this.lampSparkles.visible = quality !== 'performance';
     }
+
+    // Scale instanced street-life detail with the adaptive mobile preset
+    const density = THREE.MathUtils.clamp(preset.propDensity, 0.25, 1);
+    if (this.grassTufts) {
+      this.grassTufts.count = Math.max(24, Math.floor(this.grassLushBase * density));
+      this.grassTufts.visible = true;
+    }
+    if (this.grassTuftsSun) {
+      this.grassTuftsSun.count = Math.max(12, Math.floor(this.grassSunBase * density));
+      this.grassTuftsSun.visible = true;
+    }
+    if (this.pathSlabs) {
+      this.pathSlabs.count = Math.max(32, Math.floor(this.slabBase * density));
+      this.pathSlabs.visible = true;
+    }
+    if (this.pennants) {
+      this.pennants.count = Math.max(10, Math.floor(this.pennantBase * Math.max(0.45, density)));
+      this.pennants.visible = true;
+    }
+    if (this.chimneySmoke) {
+      this.chimneySmoke.visible = quality !== 'performance';
+    }
+    this.countryside?.setQuality(quality);
   }
 }

@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { ResourceTracker } from '../../core/ResourceTracker';
+import { GraphicsQuality } from '../../rendering/GraphicsConfig';
+import { createRadialGlowTexture } from '../../rendering/ProceduralTextures';
+import { StylizedSky } from '../environment/StylizedSky';
 import { CelestialLighting, CelestialLightingState } from './CelestialLighting';
 import { WorldClock, WorldClockSnapshot } from './WorldClock';
 
@@ -18,14 +21,23 @@ export class DayNightManager {
   private readonly moonHaloMesh: THREE.Mesh;
   private readonly starPoints: THREE.Points;
   private readonly starMaterial: THREE.PointsMaterial;
+  private readonly stylizedSky: StylizedSky;
   private evalAccum = 99;
+  private elapsedSeconds = 0;
   private currentState: CelestialLightingState;
 
-  constructor(tracker: ResourceTracker, initialMinutes = 9.5 * 60, initialDay = 1) {
+  constructor(
+    tracker: ResourceTracker,
+    initialMinutes = 9.5 * 60,
+    initialDay = 1,
+    quality: GraphicsQuality = 'balanced'
+  ) {
     this.clock = new WorldClock(initialMinutes, initialDay, 1.0);
     this.currentState = this.lighting.evaluate(this.clock.getTimeMinutes());
 
     this.skyGroup.name = 'CelestialSky';
+    this.stylizedSky = new StylizedSky(tracker, quality);
+    this.skyGroup.add(this.stylizedSky.group);
 
     // Stylized warm sun orb + subtle solar corona halo
     const sunMat = tracker.trackMaterial(
@@ -110,13 +122,18 @@ export class DayNightManager {
     const starGeo = tracker.trackGeometry(new THREE.BufferGeometry());
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     starGeo.setAttribute('color', new THREE.BufferAttribute(starCols, 3));
+    const starGlow = tracker.trackTexture(
+      createRadialGlowTexture('rgba(255, 255, 255, 1)', 'rgba(255, 255, 255, 0.32)')
+    );
     this.starMaterial = tracker.trackMaterial(
       new THREE.PointsMaterial({
         color: 0xffffff,
+        map: starGlow,
         vertexColors: true,
-        size: 1.35,
+        size: 1.7,
         transparent: true,
         opacity: 0,
+        alphaTest: 0.01,
         fog: false,
         depthWrite: false,
       })
@@ -144,6 +161,10 @@ export class DayNightManager {
     this.clock.setTimeScale(scale);
   }
 
+  applyQuality(quality: GraphicsQuality): void {
+    this.stylizedSky.setQuality(quality);
+  }
+
   restoreTime(timeMinutes: number, dayCount: number): void {
     this.clock.setTimeMinutes(timeMinutes, dayCount);
     this.currentState = this.lighting.evaluate(this.clock.getTimeMinutes());
@@ -158,6 +179,7 @@ export class DayNightManager {
     cloudOcclusion = 0
   ): CelestialLightingState {
     this.clock.update(dt);
+    this.elapsedSeconds += dt;
 
     // Re-evaluate smooth lighting curves at ~10 Hz (plenty smooth for 24-min cycle, saves mobile CPU)
     this.evalAccum += dt;
@@ -169,6 +191,7 @@ export class DayNightManager {
     this.skyGroup.visible = isOutdoor;
     if (isOutdoor) {
       this.skyGroup.position.set(playerX, 0, playerZ);
+      this.stylizedSky.update(dt, this.elapsedSeconds, this.currentState, playerX, playerZ, cloudOcclusion);
 
       const orbitDist = 128;
       this.sunMesh.position.copy(this.currentState.sunDir).multiplyScalar(orbitDist);
@@ -183,7 +206,10 @@ export class DayNightManager {
       this.moonMesh.visible = moonVis;
       this.moonHaloMesh.visible = moonVis;
 
-      const starVis = this.currentState.nightFactor * (1 - cloudOcclusion * 0.9);
+      // Stars only emerge after true dusk so they never speckle the golden-hour sky
+      const starVis =
+        THREE.MathUtils.smoothstep(this.currentState.nightFactor, 0.55, 0.95) *
+        (1 - cloudOcclusion * 0.9);
       this.starMaterial.opacity = THREE.MathUtils.clamp(starVis * 0.92, 0, 0.92);
       this.starPoints.visible = this.starMaterial.opacity > 0.02;
     }
