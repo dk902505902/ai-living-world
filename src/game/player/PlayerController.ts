@@ -51,8 +51,8 @@ export class PlayerController {
   private footstepAccum = 0;
 
   private readonly playerRadius = 0.44;
-  private readonly walkSpeed = 3.2;
-  private readonly runSpeed = 6.2;
+  private readonly walkSpeed = 3.6;
+  private readonly runSpeed = 6.8;
   private groundHeightFn: (x: number, z: number) => number = () => 0;
 
   constructor(
@@ -133,14 +133,15 @@ export class PlayerController {
 
     if (isActing) {
       const progress = 1 - this.actionTimer / this.actionDuration;
-      const lungeSpeed = progress < 0.55 ? 7.6 : 1.5;
+      const lungeSpeed = progress < 0.55 ? 7.8 : 1.6;
       targetVx = Math.sin(this.yaw) * lungeSpeed;
       targetVz = Math.cos(this.yaw) * lungeSpeed;
-    } else if (mag > 0.04) {
+    } else if (mag > 0.02) {
+      // Smooth responsive speed curve: gentle thumb nudge walks smoothly, past ~38% glides cleanly into full run
       const speed =
-        mag > 0.65
-          ? THREE.MathUtils.lerp(this.walkSpeed, this.runSpeed, (mag - 0.65) / 0.35)
-          : this.walkSpeed * (mag / 0.65);
+        mag > 0.38
+          ? THREE.MathUtils.lerp(this.walkSpeed, this.runSpeed, (mag - 0.38) / 0.62)
+          : this.walkSpeed * (mag / 0.38);
       targetVx = input.moveX * speed;
       targetVz = input.moveZ * speed;
 
@@ -148,10 +149,10 @@ export class PlayerController {
       let deltaYaw = targetYaw - this.yaw;
       while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
       while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-      this.yaw += deltaYaw * (1 - Math.exp(-15 * dt));
+      this.yaw += deltaYaw * (1 - Math.exp(-20 * dt));
     }
 
-    const accelLambda = isActing ? 18 : mag > 0.04 ? 14 : 16;
+    const accelLambda = isActing ? 20 : mag > 0.02 ? 20 : 22;
     this.velocity.x = THREE.MathUtils.damp(this.velocity.x, targetVx, accelLambda, dt);
     this.velocity.z = THREE.MathUtils.damp(this.velocity.z, targetVz, accelLambda, dt);
 

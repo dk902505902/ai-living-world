@@ -1,6 +1,22 @@
 import { WorldBounds } from '../../physics/CollisionSystem';
 import { InteractableDef } from '../DungeonMapData';
 
+export type VillageGuardPost = 'standard' | 'north_gate' | 'south_gate' | 'town_square';
+
+export interface VillageDynamicState {
+  builtHouses: number;
+  marketplaceUpgraded: boolean;
+  guardPost: VillageGuardPost;
+  stormWatchActive: boolean;
+}
+
+export const DEFAULT_VILLAGE_DYNAMIC_STATE: VillageDynamicState = {
+  builtHouses: 0,
+  marketplaceUpgraded: false,
+  guardPost: 'standard',
+  stormWatchActive: false,
+};
+
 export interface VillageLandmarkInfo {
   id: string;
   name: string;
@@ -72,7 +88,7 @@ export const VILLAGE_LANDMARKS: VillageLandmarkInfo[] = [
     name: "Mayor's Town Hall",
     subtitle: 'Civic Hall of Administration',
     x: 0,
-    z: -16,
+    z: -15,
     radius: 11.5,
     kind: 'town_hall',
   },
@@ -80,9 +96,9 @@ export const VILLAGE_LANDMARKS: VillageLandmarkInfo[] = [
     id: 'commander_hq',
     name: 'Commander Headquarters',
     subtitle: 'Village Garrison & Defense Post',
-    x: 22,
+    x: 20,
     z: -3,
-    radius: 11.0,
+    radius: 11.5,
     kind: 'commander_hq',
   },
   {
@@ -141,12 +157,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: -21.5,
     width: 15.5,
     depth: 10.5,
-    wallHeight: 6.2,
-    roofHeight: 4.4,
+    wallHeight: 6.4,
+    roofHeight: 4.8,
     rotationY: 0,
     style: 'town_hall',
-    roofColor: 0x3b4d6b,
-    wallTint: 0xe6dcc8,
+    roofColor: 0x2c476b,
+    wallTint: 0xefe6d3,
   },
   // Fortified Commander Headquarters (East of Square)
   {
@@ -156,12 +172,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: -4.0,
     width: 11.5,
     depth: 10.5,
-    wallHeight: 5.8,
-    roofHeight: 1.4,
+    wallHeight: 6.0,
+    roofHeight: 1.6,
     rotationY: -Math.PI / 2,
     style: 'commander_hq',
-    roofColor: 0x5c2d35,
-    wallTint: 0xbfc4cf,
+    roofColor: 0x7b2832,
+    wallTint: 0xc8ced8,
   },
   // Blacksmith Forge (Southwest)
   {
@@ -171,12 +187,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: 18.5,
     width: 9.0,
     depth: 7.2,
-    wallHeight: 4.0,
-    roofHeight: 2.8,
+    wallHeight: 4.1,
+    roofHeight: 2.9,
     rotationY: Math.PI / 2,
     style: 'blacksmith',
-    roofColor: 0x4b3f3c,
-    wallTint: 0xc9bfb2,
+    roofColor: 0x4b3d39,
+    wallTint: 0xd3c8b9,
   },
   // Medieval Half-Timbered Houses framing the settlement
   {
@@ -186,12 +202,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: -21.0,
     width: 8.0,
     depth: 6.6,
-    wallHeight: 3.9,
-    roofHeight: 3.0,
-    rotationY: 0.25,
+    wallHeight: 4.0,
+    roofHeight: 3.1,
+    rotationY: 0.22,
     style: 'house',
-    roofColor: 0x7c3e32,
-    wallTint: 0xebe2d0,
+    roofColor: 0x8c3f30,
+    wallTint: 0xf2e9d6,
   },
   {
     id: 'house_ne',
@@ -200,12 +216,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: -21.0,
     width: 8.2,
     depth: 6.6,
-    wallHeight: 4.0,
-    roofHeight: 3.1,
-    rotationY: -0.25,
+    wallHeight: 4.1,
+    roofHeight: 3.2,
+    rotationY: -0.22,
     style: 'house',
-    roofColor: 0x6e4736,
-    wallTint: 0xe7dec9,
+    roofColor: 0x7a4834,
+    wallTint: 0xede3cf,
   },
   {
     id: 'house_sw',
@@ -214,12 +230,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: 32.0,
     width: 7.8,
     depth: 6.2,
-    wallHeight: 3.7,
+    wallHeight: 3.8,
     roofHeight: 2.9,
     rotationY: 0.12,
     style: 'house',
-    roofColor: 0x5e4a3d,
-    wallTint: 0xe4dac6,
+    roofColor: 0x6b4d3b,
+    wallTint: 0xebe0cb,
   },
   {
     id: 'house_se',
@@ -228,12 +244,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: 32.0,
     width: 7.8,
     depth: 6.2,
-    wallHeight: 3.8,
+    wallHeight: 3.9,
     roofHeight: 2.9,
-    rotationY: -0.15,
+    rotationY: -0.14,
     style: 'house',
-    roofColor: 0x764335,
-    wallTint: 0xe9e0cc,
+    roofColor: 0x854635,
+    wallTint: 0xf0e7d4,
   },
   {
     id: 'house_east_mid',
@@ -242,12 +258,12 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: 14.5,
     width: 7.4,
     depth: 6.4,
-    wallHeight: 3.8,
+    wallHeight: 3.9,
     roofHeight: 2.9,
     rotationY: -Math.PI / 2,
     style: 'house',
-    roofColor: 0x51465c,
-    wallTint: 0xe2d9c6,
+    roofColor: 0x524b69,
+    wallTint: 0xe9e0cd,
   },
   {
     id: 'house_west_mid',
@@ -256,12 +272,89 @@ export const VILLAGE_BUILDINGS: VillageBuildingDef[] = [
     z: -6.5,
     width: 7.4,
     depth: 6.2,
-    wallHeight: 3.8,
+    wallHeight: 3.9,
     roofHeight: 2.9,
     rotationY: Math.PI / 2,
     style: 'house',
-    roofColor: 0x6e4234,
-    wallTint: 0xe8dfd0,
+    roofColor: 0x7c4534,
+    wallTint: 0xefe6d5,
+  },
+];
+
+/**
+ * Designated open meadow plots for World Owner-approved village housing expansion (up to 5 real 3D cottages).
+ * Carefully positioned away from roads, Town Square, Mayor Aldric, Commander Lyra, and existing structures.
+ */
+export const VILLAGE_EXPANSION_PLOTS: VillageBuildingDef[] = [
+  {
+    id: 'expansion_house_1',
+    name: 'North Meadow Cottage',
+    x: -13.5,
+    z: -29.5,
+    width: 6.8,
+    depth: 5.6,
+    wallHeight: 3.7,
+    roofHeight: 2.8,
+    rotationY: 0.1,
+    style: 'house',
+    roofColor: 0x8e4733,
+    wallTint: 0xf4ebd9,
+  },
+  {
+    id: 'expansion_house_2',
+    name: 'East Terrace Cottage',
+    x: 14.0,
+    z: -29.5,
+    width: 6.8,
+    depth: 5.6,
+    wallHeight: 3.7,
+    roofHeight: 2.8,
+    rotationY: -0.1,
+    style: 'house',
+    roofColor: 0x455a75,
+    wallTint: 0xf1e8d6,
+  },
+  {
+    id: 'expansion_house_3',
+    name: 'West Orchard Cottage',
+    x: -33.0,
+    z: 6.5,
+    width: 6.8,
+    depth: 5.6,
+    wallHeight: 3.7,
+    roofHeight: 2.8,
+    rotationY: Math.PI / 2,
+    style: 'house',
+    roofColor: 0x784836,
+    wallTint: 0xefe5d2,
+  },
+  {
+    id: 'expansion_house_4',
+    name: 'South-East Garden Cottage',
+    x: 31.5,
+    z: 27.0,
+    width: 6.8,
+    depth: 5.6,
+    wallHeight: 3.7,
+    roofHeight: 2.8,
+    rotationY: -Math.PI / 2.3,
+    style: 'house',
+    roofColor: 0x5c4c6b,
+    wallTint: 0xf3ead7,
+  },
+  {
+    id: 'expansion_house_5',
+    name: 'South-West Grove Cottage',
+    x: -31.5,
+    z: 29.5,
+    width: 6.8,
+    depth: 5.6,
+    wallHeight: 3.7,
+    roofHeight: 2.8,
+    rotationY: Math.PI / 2.3,
+    style: 'house',
+    roofColor: 0x864234,
+    wallTint: 0xf0e7d5,
   },
 ];
 
@@ -284,32 +377,40 @@ export const VILLAGE_INTERACTABLES: InteractableDef[] = [
     type: 'pedestal',
     title: 'Oakridge Village Charter',
     actionLabel: 'Read Charter',
-    discoveredText: 'Oakridge Settlement Charter: Mayor Aldric governs civic affairs at Town Hall; Commander Lyra commands the garrison at Headquarters. Both answer to the World Owner.',
-    x: -5.5,
-    z: -9.8,
+    discoveredText:
+      'Oakridge Settlement Charter: Mayor Aldric governs civic affairs north at Town Hall; Commander Lyra commands the garrison east at Headquarters. Both answer to the World Owner.',
+    x: -5.8,
+    z: -8.6,
     rotationY: 0.35,
     radius: 0.55,
-    interactRange: 2.6,
+    interactRange: 2.8,
     isRelic: false,
   },
 ];
 
 export const VILLAGER_STATIONS: Record<string, VillagerStation> = {
-  town_square: { id: 'town_square', label: 'Town Square', x: -3.6, z: 7.2, facingYaw: 0.8 },
+  town_square: { id: 'town_square', label: 'Town Square', x: -3.6, z: 7.4, facingYaw: 0.8 },
+  town_square_east: { id: 'town_square_east', label: 'Town Square East', x: 4.6, z: 6.2, facingYaw: -0.9 },
   marketplace_west: { id: 'marketplace_west', label: 'Marketplace', x: -16.5, z: -2.0, facingYaw: 1.5 },
   marketplace_south: { id: 'marketplace_south', label: 'Market Stall', x: -17.0, z: 3.5, facingYaw: 1.3 },
   blacksmith_forge: { id: 'blacksmith_forge', label: 'Blacksmith Forge', x: -18.2, z: 18.0, facingYaw: -1.5 },
-  town_hall_steps: { id: 'town_hall_steps', label: 'Town Hall Plaza', x: 4.5, z: -12.2, facingYaw: 0 },
-  commander_post: { id: 'commander_post', label: 'Commander HQ', x: 16.2, z: -6.5, facingYaw: -1.5 },
-  north_gate_watch: { id: 'north_gate_watch', label: 'North Gate Watch', x: -3.2, z: -33.0, facingYaw: 0 },
-  south_gate_watch: { id: 'south_gate_watch', label: 'South Gate Watch', x: 3.6, z: 35.5, facingYaw: Math.PI },
+  town_hall_steps: { id: 'town_hall_steps', label: 'Town Hall Plaza', x: 4.8, z: -11.5, facingYaw: 0 },
+  commander_post: { id: 'commander_post', label: 'Commander HQ', x: 16.5, z: -7.2, facingYaw: -1.5 },
+  north_gate_watch: { id: 'north_gate_watch', label: 'North Gate Watch', x: -3.0, z: -32.2, facingYaw: 0 },
+  north_gate_east: { id: 'north_gate_east', label: 'North Gate East', x: 3.0, z: -32.2, facingYaw: 0 },
+  south_gate_watch: { id: 'south_gate_watch', label: 'South Gate Watch', x: -3.4, z: 35.8, facingYaw: Math.PI },
+  south_gate_east: { id: 'south_gate_east', label: 'South Gate East', x: 3.4, z: 35.8, facingYaw: Math.PI },
   gathering_well: { id: 'gathering_well', label: 'Gathering Well', x: 16.0, z: 18.2, facingYaw: -0.9 },
   farm_plot: { id: 'farm_plot', label: 'Village Garden', x: -12.0, z: 26.5, facingYaw: 0.5 },
   builder_yard: { id: 'builder_yard', label: 'Timber Yard', x: 13.5, z: -18.5, facingYaw: -0.7 },
 };
 
-export const MAYOR_HOME_POS = { x: -1.6, z: -12.2, yaw: 0 };
-export const COMMANDER_HOME_POS = { x: 15.2, z: -3.5, yaw: -Math.PI / 2 };
+/**
+ * Both AI leaders are placed cleanly in open, illuminated plazas immediately visible from Town Square
+ * while remaining anchored directly outside Mayor's Town Hall and Commander Headquarters.
+ */
+export const MAYOR_HOME_POS = { x: 0.0, z: -9.6, yaw: 0 };
+export const COMMANDER_HOME_POS = { x: 12.0, z: -1.6, yaw: -Math.PI / 2 };
 
 export function getVillageLocationInfo(x: number, z: number): {
   id: string;

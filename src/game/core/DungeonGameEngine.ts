@@ -23,6 +23,13 @@ import { DayNightManager } from '../world/time/DayNightManager';
 import { WorldTransitionManager } from '../world/transitions/WorldTransitionManager';
 import { WeatherManager } from '../world/weather/WeatherManager';
 import { WeatherType } from '../world/weather/WeatherTypes';
+import {
+  PendingVillageOrder,
+  VillageActionExecutionResult,
+  VillageOrderActionId,
+  VillageOrderParams,
+} from '../future-ai/actions/VillageActionTypes';
+import { LeadershipCharacterId } from '../future-ai/types/LeadershipAITypes';
 import { AudioSynth } from './AudioSynth';
 import { EngineCallbacks, EngineHudSnapshot, GameSettings, WorldRegionId } from './GameStateTypes';
 import { PerformanceMonitor } from './PerformanceMonitor';
@@ -98,7 +105,7 @@ export class DungeonGameEngine {
       this.renderer = renderer;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.16;
+      renderer.toneMappingExposure = 1.22;
       renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadowsEnabled;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -149,9 +156,19 @@ export class DungeonGameEngine {
         this.settings.graphicsQuality,
         this.isSoftwareGl
       );
+      this.envManager.setOnVillageTaskCompleted((task) => {
+        this.envManager.refreshVillageColliders();
+        this.audioSynth.playInteractChime('relic');
+        this.pushNotification(
+          `Village Task Completed · ${task.title}`,
+          task.resultSummary ?? `${task.assignedNpcNames.join(' & ')} finished ${task.title}.`
+        );
+        this.persistWorldProgress();
+        this.emitHudSnapshot();
+      });
 
-      // Dynamic Day/Night celestial sky & Weather simulation layers
-      this.dayNightManager = new DayNightManager(this.tracker, 9.5 * 60);
+      // Dynamic Day/Night celestial sky & Weather simulation layers (starts in cozy Golden Twilight 18:45)
+      this.dayNightManager = new DayNightManager(this.tracker, 18.75 * 60);
       this.weatherManager = new WeatherManager(
         this.tracker,
         this.settings.graphicsQuality,
@@ -245,6 +262,8 @@ export class DungeonGameEngine {
     this.dayNightManager.restoreTime(saved.worldTimeMinutes, saved.worldDayCount);
     this.weatherManager.setWeather(saved.weatherType, true);
     this.weatherManager.setAutoCycleEnabled(saved.weatherAutoCycle);
+    this.envManager.setVillageDynamicState(saved.villageState);
+    this.envManager.setVillageCivilizationState(saved.civilizationState);
 
     if (saved.dungeonExitOpen || saved.regionId !== 'dungeon') {
       this.envManager.setDungeonExitOpen(true, true);
@@ -306,6 +325,8 @@ export class DungeonGameEngine {
       worldDayCount: clockSnap.dayCount,
       weatherType: weatherSnap.current,
       weatherAutoCycle: weatherSnap.autoCycleEnabled,
+      villageState: this.envManager.getVillageDynamicState(),
+      civilizationState: this.envManager.getVillageCivilizationState(),
     });
   }
 
@@ -348,6 +369,79 @@ export class DungeonGameEngine {
     if (!village) return;
     village.mayor.setTalking(characterId === 'mayor');
     village.commander.setTalking(characterId === 'commander');
+  }
+
+  /**
+   * Executes a World Owner-confirmed, allowlisted village order in 3D Oakridge Village,
+   * updates physics colliders, saves progress, notifies the HUD, and refreshes snapshots.
+   */
+  async executeConfirmedVillageOrder(
+    order: PendingVillageOrder
+  ): Promise<VillageActionExecutionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.executeConfirmedOrder(order);
+    if (res.ok) {
+      this.envManager.refreshVillageColliders();
+      this.audioSynth.playInteractChime('relic');
+      this.pushNotification(order.title, res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async approveVillageTask(taskId: string): Promise<VillageActionExecutionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.approvePendingTask(taskId);
+    if (res.ok) {
+      this.audioSynth.playInteractChime('relic');
+      this.pushNotification('World Owner Approval', res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async rejectVillageTask(taskId: string): Promise<VillageActionExecutionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.rejectPendingTask(taskId);
+    if (res.ok) {
+      this.pushNotification('Proposal Declined', res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
+  }
+
+  async dispatchVillageQuickTask(options: {
+    leader: LeadershipCharacterId;
+    actionId: VillageOrderActionId;
+    title: string;
+    description: string;
+    params?: VillageOrderParams;
+  }): Promise<VillageActionExecutionResult> {
+    if (this.disposed || !this.envManager) {
+      return { ok: false, summary: 'World engine is not ready.' };
+    }
+    const village = await this.envManager.ensureVillageLoaded();
+    const res = village.dispatchQuickTask(options);
+    if (res.ok) {
+      this.audioSynth.playInteractChime('relic');
+      this.pushNotification(options.title, res.summary);
+      this.persistWorldProgress();
+      this.emitHudSnapshot();
+    }
+    return res;
   }
 
   setInputBlocked(blocked: boolean): void {
@@ -401,10 +495,10 @@ export class DungeonGameEngine {
       return;
     }
 
-    // 2. Non-AI Dummy Villagers — quick lightweight greeting
+    // 2. Autonomous Living Villagers — contextual zero-API greeting
     if (prompt.id.startsWith('villager_')) {
       const village = this.envManager.getVillageRegion();
-      const greeting = village?.villagers.triggerVillagerGreeting(prompt.id);
+      const greeting = village?.triggerVillagerGreeting(prompt.id);
       if (greeting) {
         this.audioSynth.playInteractChime('flame');
         this.pushNotification(greeting.title, greeting.message);
@@ -658,6 +752,8 @@ export class DungeonGameEngine {
       clock: this.dayNightManager.getClockSnapshot(),
       weather: this.weatherManager.getSnapshot(),
       villageSummary: village?.getPopulationSummary(),
+      villageState: this.envManager.getVillageDynamicState(),
+      villageCivilization: village?.getCivilizationSnapshot(),
     };
   }
 
@@ -737,6 +833,13 @@ export class DungeonGameEngine {
       this.audioSynth.setWeatherAudio(rainAudio, weatherSnap.windStrength);
       this.audioSynth.updateAmbience(dt, celestial.nightFactor < 0.45 && weatherSnap.snowCoverage < 0.4);
 
+      const clockSnap = this.dayNightManager.getClockSnapshot();
+      this.envManager.syncVillageEnvironment(
+        clockSnap.timeMinutes / 60,
+        clockSnap.formattedTime,
+        clockSnap.dayCount,
+        weatherSnap.current
+      );
       this.envManager.update(dt, this.elapsed, px, pz);
       this.interactionSystem.update(dt, this.elapsed, px, pz);
 

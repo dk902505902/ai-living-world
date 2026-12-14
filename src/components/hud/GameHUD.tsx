@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Settings, Sparkles } from 'lucide-react';
+import { Maximize2, Minimize2, Settings, Sparkles, Users } from 'lucide-react';
 import {
   EngineHudSnapshot,
   GameSettings,
@@ -23,12 +23,14 @@ interface GameHUDProps {
   companionName: string;
   aiReady: boolean;
   chatOpen: boolean;
+  villagePanelOpen: boolean;
   onJoystickChange: (x: number, y: number, mag: number) => void;
   onAction: () => void;
   onInteract: () => void;
   onCycleCamera: () => void;
   onOpenSettings: () => void;
   onToggleChat: () => void;
+  onToggleVillagePanel: () => void;
   onRequestLandscapeLock: () => Promise<boolean>;
 }
 
@@ -42,12 +44,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   companionName,
   aiReady,
   chatOpen,
+  villagePanelOpen,
   onJoystickChange,
   onAction,
   onInteract,
   onCycleCamera,
   onOpenSettings,
   onToggleChat,
+  onToggleVillagePanel,
   onRequestLandscapeLock,
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -81,7 +85,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       <OfflineIndicator />
 
       {/* TOP BAR: Player Health & Room Status (Left) | Minimap & Controls (Right) */}
-      <div className="flex items-start justify-between gap-2.5">
+      <div className="relative z-20 flex items-start justify-between gap-2.5">
         {/* Top-Left: Adventurer status */}
         <div
           className={`pointer-events-auto rounded-xl bg-[#0b0d17]/82 border border-amber-200/20 shadow-lg ${
@@ -167,6 +171,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="flex items-center gap-1.5 sm:gap-2">
             <PWAInstallButton variant="compact" />
 
+            {(hud.regionId === 'village' || hud.villageCivilization) && (
+              <button
+                type="button"
+                onClick={onToggleVillagePanel}
+                aria-label={villagePanelOpen ? 'Close Oakridge Village activity' : 'Open Oakridge Village activity'}
+                title="Oakridge Village Activity & Orders"
+                className={`relative h-11 px-2.5 sm:px-3 rounded-lg border flex items-center gap-1.5 text-xs font-medium active:scale-95 transition-transform ${
+                  villagePanelOpen
+                    ? 'bg-amber-500/25 border-amber-300/65 text-amber-100'
+                    : 'bg-[#0b0d17]/82 border-amber-200/25 text-amber-100 hover:border-amber-300/55'
+                }`}
+              >
+                <Users className="w-4 h-4 text-amber-300 shrink-0" />
+                <span className="hidden sm:inline font-display tracking-wide">Village</span>
+                {hud.villageCivilization &&
+                  (hud.villageCivilization.pendingProposals.length > 0 ||
+                    hud.villageCivilization.activeTasks.length > 0) && (
+                    <span className="font-mono-num text-[10px] px-1 rounded bg-amber-400 text-[#0b0d17] font-bold leading-tight">
+                      {hud.villageCivilization.pendingProposals.length > 0
+                        ? hud.villageCivilization.pendingProposals.length
+                        : hud.villageCivilization.activeTasks.length}
+                    </span>
+                  )}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onToggleChat}
@@ -216,6 +246,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             playerX={hud.playerX}
             playerZ={hud.playerZ}
             playerYaw={hud.playerYaw}
+            builtHouses={hud.villageState?.builtHouses ?? 0}
             compact={compactLandscape}
           />
         </div>
@@ -238,20 +269,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* BOTTOM CONTROLS: Virtual Joystick (Left) | Action & Interact (Right) */}
-      <div className="flex items-end justify-between gap-4">
-        <div className="pointer-events-auto">
-          <VirtualJoystick
-            size={settings.joystickSize}
-            compactLandscape={compactLandscape}
-            disabled={controlsDisabled}
-            onChange={onJoystickChange}
-          />
-        </div>
+      {/* FLOATING LEFT-SIDE VIRTUAL JOYSTICK TOUCH ZONE (sits behind top HUD cards) */}
+      <VirtualJoystick
+        size={settings.joystickSize}
+        compactLandscape={compactLandscape}
+        disabled={controlsDisabled}
+        onChange={onJoystickChange}
+      />
 
+      {/* BOTTOM CONTROLS: Keyboard Legend (Desktop) | Action & Interact (Right) */}
+      <div className="relative z-20 flex items-end justify-end gap-4">
         {/* Quiet desktop keyboard legend (hidden on compact mobile screens) */}
         {!compactLandscape && (
-          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-300/75 bg-[#0b0d17]/75 border border-white/10 rounded-lg px-3 py-1.5 mb-2 whitespace-nowrap">
+          <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-300/75 bg-[#0b0d17]/75 border border-white/10 rounded-lg px-3 py-1.5 mb-2 mr-auto ml-[180px] whitespace-nowrap">
             <span>WASD Move</span>
             <span aria-hidden="true">·</span>
             <span>Space Slash</span>

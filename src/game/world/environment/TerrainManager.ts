@@ -228,6 +228,11 @@ export function getDistanceToForestPath(x: number, z: number): number {
   );
 }
 
+/** True when (x, z) lies within halfWidth meters of any main forest trail. */
+export function isOnForestPath(x: number, z: number, halfWidth = 2.8): boolean {
+  return getDistanceToForestPath(x, z) < halfWidth;
+}
+
 /**
  * Pure deterministic ground height function for the Whispering Forest.
  * Shared across terrain mesh generation, player grounding, camera elevation, and props.
@@ -355,11 +360,13 @@ export function getForestLocationInfo(x: number, z: number): {
 /**
  * Generates a subtle procedural grass/earth detail canvas texture (no external downloads).
  */
-function createForestGroundDetailTexture(size = 256): THREE.CanvasTexture {
+function createForestGroundDetailTexture(size = 256): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
 
   ctx.fillStyle = '#d8e0d0';
   ctx.fillRect(0, 0, size, size);
@@ -460,7 +467,8 @@ export class TerrainManager {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const detailTex = tracker.trackTexture(createForestGroundDetailTexture(256));
+    const rawDetailTex = createForestGroundDetailTexture(256);
+    const detailTex = rawDetailTex ? tracker.trackTexture(rawDetailTex) : null;
     this.terrainMaterial = tracker.trackMaterial(
       new THREE.MeshStandardMaterial({
         vertexColors: true,

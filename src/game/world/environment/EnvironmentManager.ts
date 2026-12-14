@@ -4,10 +4,19 @@ import { WorldRegionId } from '../../core/GameStateTypes';
 import { ResourceTracker } from '../../core/ResourceTracker';
 import { CollisionSystem } from '../../physics/CollisionSystem';
 import { GraphicsQuality } from '../../rendering/GraphicsConfig';
+import {
+  SavedCivilizationState,
+  VillageTask,
+} from '../../future-civilization/VillageCivilizationTypes';
 import { DungeonRegion, WorldRegion } from '../regions/DungeonRegion';
 import { ForestRegion } from '../regions/ForestRegion';
+import {
+  DEFAULT_VILLAGE_DYNAMIC_STATE,
+  VillageDynamicState,
+} from '../regions/VillageMapData';
 import { VillageRegion } from '../regions/VillageRegion';
 import { OutdoorRegionAtmosphereHooks } from '../weather/WeatherManager';
+import { WeatherType } from '../weather/WeatherTypes';
 
 /**
  * Coordinates connected world regions (Ancient Dungeon <-> Whispering Forest <-> Oakridge Village),
@@ -20,6 +29,9 @@ export class EnvironmentManager {
   private activeRegionId: WorldRegionId = 'dungeon';
   private forestTracker: ResourceTracker | null = null;
   private villageTracker: ResourceTracker | null = null;
+  private savedVillageState: VillageDynamicState = { ...DEFAULT_VILLAGE_DYNAMIC_STATE };
+  private savedCivilizationState: SavedCivilizationState | undefined;
+  private onVillageTaskCompleted: ((task: VillageTask) => void) | null = null;
 
   constructor(
     private scene: THREE.Scene,
@@ -61,6 +73,54 @@ export class EnvironmentManager {
 
   getVillageRegion(): VillageRegion | null {
     return this.villageRegion;
+  }
+
+  getVillageDynamicState(): VillageDynamicState {
+    return this.villageRegion
+      ? this.villageRegion.getDynamicState()
+      : { ...this.savedVillageState };
+  }
+
+  setVillageDynamicState(state: VillageDynamicState): void {
+    this.savedVillageState = { ...state };
+    if (this.villageRegion) {
+      this.villageRegion.applyDynamicState(state);
+      this.refreshVillageColliders();
+    }
+  }
+
+  getVillageCivilizationState(): SavedCivilizationState | undefined {
+    return this.villageRegion
+      ? this.villageRegion.exportCivilizationState()
+      : this.savedCivilizationState;
+  }
+
+  setVillageCivilizationState(saved: SavedCivilizationState | undefined): void {
+    this.savedCivilizationState = saved;
+    if (this.villageRegion && saved) {
+      this.villageRegion.restoreCivilizationState(saved);
+    }
+  }
+
+  setOnVillageTaskCompleted(cb: ((task: VillageTask) => void) | null): void {
+    this.onVillageTaskCompleted = cb;
+    this.villageRegion?.setOnTaskCompleted(cb);
+  }
+
+  syncVillageEnvironment(
+    clockHours: number,
+    formattedTime: string,
+    dayCount: number,
+    weather: WeatherType
+  ): void {
+    this.villageRegion?.setWorldEnvironmentState(clockHours, formattedTime, dayCount, weather);
+  }
+
+  refreshVillageColliders(): void {
+    if (this.villageRegion) {
+      this.savedVillageState = this.villageRegion.getDynamicState();
+      this.collision.registerRegionColliders('village', this.villageRegion.getCollisionSet());
+    }
   }
 
   getOutdoorAtmosphereTarget(): OutdoorRegionAtmosphereHooks | null {
@@ -105,6 +165,11 @@ export class EnvironmentManager {
       this.quality,
       this.isSoftwareGl
     );
+    village.applyDynamicState(this.savedVillageState);
+    if (this.savedCivilizationState) {
+      village.restoreCivilizationState(this.savedCivilizationState);
+    }
+    village.setOnTaskCompleted(this.onVillageTaskCompleted);
     this.villageRegion = village;
     this.scene.add(village.root);
     this.collision.registerRegionColliders('village', village.getCollisionSet());

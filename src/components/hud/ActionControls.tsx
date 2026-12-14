@@ -32,6 +32,10 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
   const onCooldown = actionCooldownNorm > 0.02;
   const canInteract = activePrompt !== null;
 
+  const shortActionVerb = activePrompt
+    ? activePrompt.actionLabel.split(' ')[0].slice(0, 6)
+    : 'Use';
+
   return (
     <div
       className={`game-touch-surface flex flex-col items-end gap-2 ${
@@ -39,11 +43,21 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
       }`}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Contextual interaction label above buttons when near an object */}
+      {/* Tappable contextual interaction pill above buttons when near an NPC or object */}
       {activePrompt && (
-        <div className="pointer-events-none px-3 py-1 rounded-md bg-[#0b0d17]/90 border border-amber-400/45 text-xs font-medium text-amber-200 whitespace-nowrap">
+        <button
+          type="button"
+          disabled={disabled}
+          onPointerDown={(e) => {
+            if (disabled) return;
+            e.preventDefault();
+            e.stopPropagation();
+            onInteract();
+          }}
+          className="game-touch-surface px-3.5 py-1.5 rounded-lg bg-[#0b0d17]/92 border border-amber-400/65 text-xs font-semibold text-amber-100 whitespace-nowrap shadow-[0_0_16px_rgba(245,158,11,0.28)] active:scale-95 transition-transform"
+        >
           {activePrompt.actionLabel}
-        </div>
+        </button>
       )}
 
       <div className={`flex items-end ${compactLandscape ? 'gap-2.5' : 'gap-3.5'}`}>
@@ -59,7 +73,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           }}
           aria-label={`Camera view: ${cameraPresetLabel}`}
           title={`Camera: ${cameraPresetLabel} (C)`}
-          className="game-touch-surface h-11 w-11 sm:h-12 sm:w-12 rounded-full bg-[#0b0d17]/82 border border-amber-200/25 flex flex-col items-center justify-center text-[#e2d9c8] active:scale-95 transition-transform"
+          className="game-touch-surface h-12 w-12 rounded-full bg-[#0b0d17]/82 border border-amber-200/25 flex flex-col items-center justify-center text-[#e2d9c8] active:scale-95 transition-transform"
         >
           <Camera className="w-4 h-4 text-amber-300/90" />
           <span className="text-[9px] font-medium leading-none mt-0.5 text-slate-300">
@@ -79,16 +93,16 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
           }}
           aria-label={activePrompt ? activePrompt.actionLabel : 'Interact'}
           className={`game-touch-surface relative ${
-            compactLandscape ? 'h-[54px] w-[54px]' : 'h-[62px] w-[62px]'
+            compactLandscape ? 'h-[58px] w-[58px]' : 'h-[66px] w-[66px]'
           } rounded-full border-2 flex flex-col items-center justify-center active:scale-95 transition-transform ${
             canInteract
-              ? 'bg-gradient-to-b from-indigo-500 to-indigo-800 border-amber-300 text-amber-50 shadow-[0_0_20px_rgba(99,102,241,0.55)]'
+              ? 'bg-gradient-to-b from-indigo-500 to-indigo-800 border-amber-300 text-amber-50 shadow-[0_0_22px_rgba(99,102,241,0.6)]'
               : 'bg-[#121629]/80 border-slate-400/25 text-slate-400'
           }`}
         >
           <Hand className="w-5 h-5" />
           <span className="text-[10px] font-semibold tracking-tight mt-0.5">
-            Use
+            {shortActionVerb}
           </span>
         </button>
 

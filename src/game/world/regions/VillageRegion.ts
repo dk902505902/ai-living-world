@@ -2,8 +2,22 @@ import * as THREE from 'three';
 import { MaterialLibrary } from '../../assets/MaterialLibrary';
 import { WorldRegionId } from '../../core/GameStateTypes';
 import { ResourceTracker } from '../../core/ResourceTracker';
-import { DummyVillagerSystem, VillagePopulationSummary } from '../../npc/DummyVillagerSystem';
+import {
+  PendingVillageOrder,
+  VillageActionExecutionResult,
+  VillageOrderActionId,
+  VillageOrderParams,
+} from '../../future-ai/actions/VillageActionTypes';
+import { LeadershipCharacterId } from '../../future-ai/types/LeadershipAITypes';
+import {
+  SavedCivilizationState,
+  VillageCivilizationSnapshot,
+  VillageTask,
+} from '../../future-civilization/VillageCivilizationTypes';
+import { resolveScheduleBlock } from '../../future-civilization/VillagerScheduleEngine';
+import { VillageTaskCoordinator } from '../../future-civilization/VillageTaskCoordinator';
 import { CommanderCharacter } from '../../npc/CommanderCharacter';
+import { DummyVillagerSystem, VillagePopulationSummary } from '../../npc/DummyVillagerSystem';
 import { MayorCharacter } from '../../npc/MayorCharacter';
 import { RegionCollisionSet } from '../../physics/CollisionSystem';
 import { GRAPHICS_PRESETS, GraphicsQuality } from '../../rendering/GraphicsConfig';
@@ -13,17 +27,23 @@ import {
   OutdoorRegionAtmosphereHooks,
   OutdoorWeatherVisualModifiers,
 } from '../weather/WeatherManager';
+import { WeatherType } from '../weather/WeatherTypes';
 import { RegionLocationInfo, WorldRegion } from './DungeonRegion';
 import {
+  DEFAULT_VILLAGE_DYNAMIC_STATE,
   getVillageLocationInfo,
   VILLAGE_CAMERA_BOUNDS,
+  VILLAGE_EXPANSION_PLOTS,
   VILLAGE_SOUTH_GATE,
   VILLAGE_WORLD_BOUNDS,
+  VillageDynamicState,
 } from './VillageMapData';
 
 /**
  * Connected outdoor settlement region: Oakridge Village.
- * Houses Mayor Aldric (Town Hall), Commander Lyra (Commander HQ), and autonomous villagers.
+ * Houses Mayor Aldric (Town Hall), Commander Lyra (Commander HQ), 10 autonomous scheduled
+ * villagers, live NPC-to-NPC dialogue, real physical leadership task execution, and
+ * World Owner-governed village improvements.
  */
 export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks {
   readonly id: WorldRegionId = 'village';
@@ -43,9 +63,16 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
   readonly mayor: MayorCharacter;
   readonly commander: CommanderCharacter;
   readonly villagers: DummyVillagerSystem;
+  readonly coordinator = new VillageTaskCoordinator();
 
   private readonly built: BuiltVillageResult;
   private nightFactor = 0;
+  private clockHours = 18.75;
+  private formattedTime = '18:45';
+  private dayCount = 1;
+  private weatherType: WeatherType = 'sunny';
+  private dynamicState: VillageDynamicState = { ...DEFAULT_VILLAGE_DYNAMIC_STATE };
+  private onTaskCompletedCallback: ((task: VillageTask) => void) | null = null;
 
   constructor(
     materials: MaterialLibrary,
@@ -55,38 +82,39 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
   ) {
     this.root.name = 'Region_OakridgeVillage';
 
-    // 1. Outdoor daylight/moonlight rig (driven by DayNightManager + WeatherManager)
-    this.hemiLight = new THREE.HemisphereLight(0x9bd1ff, 0x455a3b, 1.05);
+    // 1. Cozy stylized twilight/dusk lighting rig (driven by DayNightManager + WeatherManager)
+    this.hemiLight = new THREE.HemisphereLight(0x7476b0, 0x26213d, 0.85);
     this.hemiLight.position.set(0, 40, 0);
     this.root.add(this.hemiLight);
 
-    this.fillLight = new THREE.DirectionalLight(0xaad2ff, 0.42);
-    this.fillLight.position.set(-20, 18, -16);
+    // Cool periwinkle-violet twilight shadow fill from opposite angle (velvety indigo shadows)
+    this.fillLight = new THREE.DirectionalLight(0x6c7cc4, 0.42);
+    this.fillLight.position.set(22, 16, -18);
     this.root.add(this.fillLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff1d2, 2.0);
-    this.sunLight.position.set(22, 34, 18);
+    this.sunLight = new THREE.DirectionalLight(0xffa478, 1.45);
+    this.sunLight.position.set(-22, 28, 18);
     this.sunLight.castShadow = !isSoftwareGl && GRAPHICS_PRESETS[initialQuality].shadowsEnabled;
     const shadowSize = GRAPHICS_PRESETS[initialQuality].shadowMapSize;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 96;
-    const d = 28;
+    this.sunLight.shadow.camera.far = 84;
+    const d = 19;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.024;
     this.root.add(this.sunLight);
     this.root.add(this.sunLight.target);
 
-    // 2. Medieval village architecture, cobblestone roads, marketplace, blacksmith, lanterns, trees
+    // 2. Medieval village architecture, cobblestone roads, marketplace, blacksmith, lanterns & Phase 6 work props
     const builder = new VillageBuilder(materials, tracker);
     this.built = builder.build(initialQuality, isSoftwareGl);
     this.root.add(this.built.root);
 
-    // 3. Key Leadership NPCs + Dummy Villager Population
+    // 3. Key Leadership NPCs + Autonomous Living Villager Population
     this.mayor = new MayorCharacter(tracker);
     this.commander = new CommanderCharacter(tracker);
     this.villagers = new DummyVillagerSystem(tracker, initialQuality);
@@ -104,12 +132,187 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
     this.root.visible = false;
   }
 
+  setOnTaskCompleted(cb: ((task: VillageTask) => void) | null): void {
+    this.onTaskCompletedCallback = cb;
+  }
+
+  setWorldEnvironmentState(
+    clockHours: number,
+    formattedTime: string,
+    dayCount: number,
+    weather: WeatherType
+  ): void {
+    this.clockHours = clockHours;
+    this.formattedTime = formattedTime;
+    this.dayCount = dayCount;
+    this.weatherType = weather;
+  }
+
   getCollisionSet(): RegionCollisionSet {
     return {
-      boxes: this.built.boxes,
+      boxes: this.built.getActiveBoxes(),
       circles: [...this.built.circles, this.mayor.collider, this.commander.collider],
       bounds: VILLAGE_WORLD_BOUNDS,
     };
+  }
+
+  getDynamicState(): VillageDynamicState {
+    return { ...this.dynamicState };
+  }
+
+  applyDynamicState(next: VillageDynamicState): void {
+    const maxHouses = VILLAGE_EXPANSION_PLOTS.length;
+    this.dynamicState = {
+      builtHouses: Math.max(0, Math.min(maxHouses, Math.floor(next.builtHouses))),
+      marketplaceUpgraded: Boolean(next.marketplaceUpgraded),
+      guardPost: next.guardPost ?? 'standard',
+      stormWatchActive: Boolean(next.stormWatchActive),
+    };
+
+    this.built.setBuiltHouseCount(this.dynamicState.builtHouses);
+    this.built.setMarketplaceUpgraded(this.dynamicState.marketplaceUpgraded);
+    this.built.setStormWatchActive(this.dynamicState.stormWatchActive);
+    this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+    this.built.setHarvestBoostActive(this.coordinator.isHarvestBoostActive());
+    this.built.setTradeEventActive(this.coordinator.isTradeEventActive());
+    this.villagers.setGuardPost(this.dynamicState.guardPost);
+    this.villagers.setStormWatch(this.dynamicState.stormWatchActive);
+  }
+
+  /**
+   * Queues a World Owner-confirmed order from Mayor Aldric or Commander Lyra into the
+   * real Phase 6 VillageTaskCoordinator so assigned villagers physically travel and perform the work.
+   */
+  executeConfirmedOrder(order: PendingVillageOrder): VillageActionExecutionResult {
+    const res = this.coordinator.enqueueOwnerApprovedOrder(
+      order,
+      this.dynamicState,
+      this.dayCount,
+      this.formattedTime
+    );
+
+    if (res.ok) {
+      if (order.actionId === 'gather_villagers') {
+        this.villagers.triggerTownSquareGathering(40);
+      }
+      if (order.characterId === 'mayor') {
+        this.mayor.showSpeechBubble(`Order approved: ${order.title}`, 5.5);
+      } else {
+        this.commander.showSpeechBubble(`Garrison orders: ${order.title}`, 5.5);
+      }
+      this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+    }
+    return res;
+  }
+
+  approvePendingTask(taskId: string): VillageActionExecutionResult {
+    const res = this.coordinator.approveTask(
+      taskId,
+      this.dynamicState,
+      this.dayCount,
+      this.formattedTime
+    );
+    if (res.ok) {
+      this.mayor.showSpeechBubble('World Owner approved—dispatching citizens!', 4.5);
+      this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+    }
+    return res;
+  }
+
+  rejectPendingTask(taskId: string): VillageActionExecutionResult {
+    return this.coordinator.rejectTask(taskId, this.dayCount, this.formattedTime);
+  }
+
+  dispatchQuickTask(options: {
+    leader: LeadershipCharacterId;
+    actionId: VillageOrderActionId;
+    title: string;
+    description: string;
+    params?: VillageOrderParams;
+  }): VillageActionExecutionResult {
+    const res = this.coordinator.submitTask({
+      ...options,
+      villageState: this.dynamicState,
+      day: this.dayCount,
+      time: this.formattedTime,
+      ownerApproved: true,
+    });
+    if (res.ok) {
+      if (options.actionId === 'gather_villagers') {
+        this.villagers.triggerTownSquareGathering(40);
+      }
+      if (options.leader === 'mayor') {
+        this.mayor.showSpeechBubble(`Dispatching: ${options.title}`, 5.0);
+      } else {
+        this.commander.showSpeechBubble(`Moving out: ${options.title}`, 5.0);
+      }
+      this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+    }
+    return { ok: res.ok, summary: res.summary };
+  }
+
+  private applyCompletedTaskWorldResult(task: VillageTask): void {
+    const maxHouses = VILLAGE_EXPANSION_PLOTS.length;
+
+    if (task.actionId === 'build_houses') {
+      const addCount = Math.max(1, task.params.addHouses ?? 1);
+      const nextTotal = Math.min(maxHouses, this.dynamicState.builtHouses + addCount);
+      this.applyDynamicState({ ...this.dynamicState, builtHouses: nextTotal });
+    } else if (task.actionId === 'improve_marketplace') {
+      this.applyDynamicState({ ...this.dynamicState, marketplaceUpgraded: true });
+    } else if (task.actionId === 'assign_guards') {
+      const post = task.params.guardPost ?? 'standard';
+      this.applyDynamicState({ ...this.dynamicState, guardPost: post });
+    } else if (task.actionId === 'storm_defense_watch') {
+      const enabled = Boolean(task.params.stormWatchEnabled);
+      this.applyDynamicState({ ...this.dynamicState, stormWatchActive: enabled });
+    } else {
+      // Sync visual harvest/trade props & scaffold state
+      this.built.setHarvestBoostActive(this.coordinator.isHarvestBoostActive());
+      this.built.setTradeEventActive(this.coordinator.isTradeEventActive());
+      this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+    }
+
+    if (task.assignedBy === 'mayor') {
+      this.mayor.showSpeechBubble(`${task.title} complete!`, 5.0);
+    } else {
+      this.commander.showSpeechBubble(`${task.title} complete!`, 5.0);
+    }
+
+    this.onTaskCompletedCallback?.(task);
+  }
+
+  getCivilizationSnapshot(): VillageCivilizationSnapshot {
+    return {
+      scheduleBlock: resolveScheduleBlock(this.clockHours),
+      resources: this.coordinator.getResources(),
+      harvestBoostActive: this.coordinator.isHarvestBoostActive(),
+      tradeEventActive: this.coordinator.isTradeEventActive(),
+      activeConstructionPlotIndex: this.coordinator.getActiveConstructionPlotIndex(),
+      villagers: this.villagers.getVillagerSnapshots(),
+      pendingProposals: this.coordinator.getPendingProposals(),
+      activeTasks: this.coordinator.getActiveTasks(),
+      completedTasks: this.coordinator.getCompletedTasks(),
+      recentDecisions: this.coordinator.getRecentDecisions(),
+      recentSocialEvents: this.villagers.getRecentSocialEvents(),
+    };
+  }
+
+  exportCivilizationState(): SavedCivilizationState {
+    return this.coordinator.exportState(this.villagers.exportSavedVillagers());
+  }
+
+  restoreCivilizationState(saved: SavedCivilizationState | undefined): void {
+    if (!saved) return;
+    this.coordinator.restoreState(saved);
+    this.villagers.restoreSavedVillagers(saved.villagers);
+    this.built.setHarvestBoostActive(this.coordinator.isHarvestBoostActive());
+    this.built.setTradeEventActive(this.coordinator.isTradeEventActive());
+    this.built.setConstructionPlotIndex(this.coordinator.getActiveConstructionPlotIndex());
+  }
+
+  triggerVillagerGreeting(interactableId: string): { title: string; message: string } | null {
+    return this.villagers.triggerVillagerGreeting(interactableId, this.coordinator);
   }
 
   getGroundHeight(_x: number, _z: number): number {
@@ -157,10 +360,35 @@ export class VillageRegion implements WorldRegion, OutdoorRegionAtmosphereHooks 
     }
   }
 
-  update(dt: number, _elapsed: number, playerX: number, playerZ: number): void {
+  update(dt: number, elapsed: number, playerX: number, playerZ: number): void {
     if (!this.root.visible) return;
+    this.built.update(elapsed);
     this.mayor.update(dt, playerX, playerZ);
     this.commander.update(dt, playerX, playerZ);
-    this.villagers.update(dt, playerX, playerZ, this.nightFactor);
+    this.villagers.update(
+      dt,
+      playerX,
+      playerZ,
+      this.nightFactor,
+      this.clockHours,
+      this.weatherType,
+      this.formattedTime,
+      this.coordinator
+    );
+
+    const coordRes = this.coordinator.update(
+      dt,
+      this.villagers.getNpcPositions(),
+      this.dynamicState,
+      this.weatherType,
+      this.dayCount,
+      this.formattedTime,
+      this.villagers.getAverageMorale()
+    );
+    this.built.setConstructionPlotIndex(coordRes.activeConstructionPlotIndex);
+
+    for (const completed of coordRes.completedTasks) {
+      this.applyCompletedTaskWorldResult(completed);
+    }
   }
 }

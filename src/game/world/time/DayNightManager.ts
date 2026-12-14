@@ -4,8 +4,8 @@ import { CelestialLighting, CelestialLightingState } from './CelestialLighting';
 import { WorldClock, WorldClockSnapshot } from './WorldClock';
 
 /**
- * Manages the live world clock, celestial sun/moon discs, night starfield,
- * and smooth outdoor Day/Night lighting updates (throttled cleanly to stay lightweight on mobile).
+ * Manages the live world clock, celestial sun/moon discs with soft atmospheric halos,
+ * rich multi-color starry night dome, and smooth outdoor Day/Night lighting updates.
  */
 export class DayNightManager {
   readonly clock: WorldClock;
@@ -13,7 +13,9 @@ export class DayNightManager {
   readonly skyGroup = new THREE.Group();
 
   private readonly sunMesh: THREE.Mesh;
+  private readonly sunHaloMesh: THREE.Mesh;
   private readonly moonMesh: THREE.Mesh;
+  private readonly moonHaloMesh: THREE.Mesh;
   private readonly starPoints: THREE.Points;
   private readonly starMaterial: THREE.PointsMaterial;
   private evalAccum = 99;
@@ -25,48 +27,94 @@ export class DayNightManager {
 
     this.skyGroup.name = 'CelestialSky';
 
-    // Stylized sun orb
+    // Stylized warm sun orb + subtle solar corona halo
     const sunMat = tracker.trackMaterial(
       new THREE.MeshBasicMaterial({
-        color: 0xfff2c2,
+        color: 0xfff5d4,
         fog: false,
       })
     );
-    this.sunMesh = new THREE.Mesh(tracker.trackGeometry(new THREE.SphereGeometry(4.2, 12, 10)), sunMat);
+    this.sunMesh = new THREE.Mesh(tracker.trackGeometry(new THREE.SphereGeometry(4.4, 14, 12)), sunMat);
     this.skyGroup.add(this.sunMesh);
 
-    // Stylized pale moon orb
+    const sunHaloMat = tracker.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: 0xffd584,
+        transparent: true,
+        opacity: 0.24,
+        fog: false,
+        depthWrite: false,
+      })
+    );
+    this.sunHaloMesh = new THREE.Mesh(
+      tracker.trackGeometry(new THREE.SphereGeometry(7.8, 12, 10)),
+      sunHaloMat
+    );
+    this.skyGroup.add(this.sunHaloMesh);
+
+    // Pale silver-blue moon orb + atmospheric lunar glow
     const moonMat = tracker.trackMaterial(
       new THREE.MeshBasicMaterial({
-        color: 0xdbeafe,
+        color: 0xe6f1ff,
         fog: false,
       })
     );
-    this.moonMesh = new THREE.Mesh(tracker.trackGeometry(new THREE.SphereGeometry(3.2, 12, 10)), moonMat);
+    this.moonMesh = new THREE.Mesh(tracker.trackGeometry(new THREE.SphereGeometry(3.4, 14, 12)), moonMat);
     this.skyGroup.add(this.moonMesh);
 
-    // Lightweight dome of 140 stars visible during evening/night
-    const starCount = 140;
+    const moonHaloMat = tracker.trackMaterial(
+      new THREE.MeshBasicMaterial({
+        color: 0x93c5fd,
+        transparent: true,
+        opacity: 0.2,
+        fog: false,
+        depthWrite: false,
+      })
+    );
+    this.moonHaloMesh = new THREE.Mesh(
+      tracker.trackGeometry(new THREE.SphereGeometry(6.4, 12, 10)),
+      moonHaloMat
+    );
+    this.skyGroup.add(this.moonHaloMesh);
+
+    // Rich starry night dome (260 subtly tinted stars visible at dusk & night)
+    const starCount = 260;
     const starPos = new Float32Array(starCount * 3);
+    const starCols = new Float32Array(starCount * 3);
     let seed = 9173;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
+    const palette = [
+      new THREE.Color(0xe6f0ff),
+      new THREE.Color(0xfff4d6),
+      new THREE.Color(0xc7dcff),
+      new THREE.Color(0xffffff),
+    ];
     for (let i = 0; i < starCount; i++) {
       const theta = rand() * Math.PI * 2;
-      const phi = rand() * Math.PI * 0.42; // Upper sky hemisphere
-      const r = 135;
+      const phi = Math.acos(1 - rand() * 0.84); // Even upper dome distribution
+      const r = 136;
       starPos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
       starPos[i * 3 + 1] = Math.cos(phi) * r;
       starPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+
+      const c = palette[Math.floor(rand() * palette.length)];
+      const brightness = 0.72 + rand() * 0.28;
+      starCols[i * 3] = c.r * brightness;
+      starCols[i * 3 + 1] = c.g * brightness;
+      starCols[i * 3 + 2] = c.b * brightness;
     }
+
     const starGeo = tracker.trackGeometry(new THREE.BufferGeometry());
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(starCols, 3));
     this.starMaterial = tracker.trackMaterial(
       new THREE.PointsMaterial({
-        color: 0xe2ecff,
-        size: 1.15,
+        color: 0xffffff,
+        vertexColors: true,
+        size: 1.35,
         transparent: true,
         opacity: 0,
         fog: false,
@@ -124,13 +172,19 @@ export class DayNightManager {
 
       const orbitDist = 128;
       this.sunMesh.position.copy(this.currentState.sunDir).multiplyScalar(orbitDist);
-      this.sunMesh.visible = this.currentState.sunDir.y > -0.08 && cloudOcclusion < 0.82;
+      this.sunHaloMesh.position.copy(this.sunMesh.position);
+      const sunVis = this.currentState.sunDir.y > -0.08 && cloudOcclusion < 0.82;
+      this.sunMesh.visible = sunVis;
+      this.sunHaloMesh.visible = sunVis;
 
       this.moonMesh.position.copy(this.currentState.moonDir).multiplyScalar(orbitDist);
-      this.moonMesh.visible = this.currentState.moonDir.y > -0.05 && cloudOcclusion < 0.78;
+      this.moonHaloMesh.position.copy(this.moonMesh.position);
+      const moonVis = this.currentState.moonDir.y > -0.05 && cloudOcclusion < 0.78;
+      this.moonMesh.visible = moonVis;
+      this.moonHaloMesh.visible = moonVis;
 
       const starVis = this.currentState.nightFactor * (1 - cloudOcclusion * 0.9);
-      this.starMaterial.opacity = THREE.MathUtils.clamp(starVis * 0.85, 0, 0.85);
+      this.starMaterial.opacity = THREE.MathUtils.clamp(starVis * 0.92, 0, 0.92);
       this.starPoints.visible = this.starMaterial.opacity > 0.02;
     }
 

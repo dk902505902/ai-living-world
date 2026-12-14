@@ -197,7 +197,7 @@ export class WeatherManager {
       scene.background = this.tmpSky.clone();
     }
 
-    const baseFog = 0.0082 * this.blended.fogMultiplier;
+    const baseFog = 0.0058 * this.blended.fogMultiplier;
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(this.tmpFog);
       scene.fog.density = baseFog;

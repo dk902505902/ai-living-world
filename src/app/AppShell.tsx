@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHUD } from '../components/hud/GameHUD';
+import { VillageActivityPanel } from '../components/hud/VillageActivityPanel';
 import { ErrorFallback } from '../components/menus/ErrorFallback';
 import { LoadingScreen } from '../components/menus/LoadingScreen';
 import { RotateDeviceOverlay } from '../components/menus/RotateDeviceOverlay';
@@ -10,6 +11,11 @@ import {
   HudNotification,
 } from '../game/core/GameStateTypes';
 import { PerformanceMetrics } from '../game/core/PerformanceMonitor';
+import {
+  VillageOrderActionId,
+  VillageOrderParams,
+} from '../game/future-ai/actions/VillageActionTypes';
+import { AetherChatFolder } from '../game/future-ai/components/AetherSubfolderBar';
 import { AICompanionPanel } from '../game/future-ai/components/AICompanionPanel';
 import { CharacterChatPanel } from '../game/future-ai/components/CharacterChatPanel';
 import { useAICompanion } from '../game/future-ai/hooks/useAICompanion';
@@ -106,12 +112,15 @@ export const AppShell: React.FC = () => {
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('game');
-  const [chatOpen, setChatOpen] = useState(false);
-  const [activeCharacterChat, setActiveCharacterChat] = useState<LeadershipCharacterId | null>(
-    null
-  );
+  const [activeChatFolder, setActiveChatFolder] = useState<AetherChatFolder | null>(null);
+  const [villagePanelOpen, setVillagePanelOpen] = useState(false);
   const [chatInputFocused, setChatInputFocused] = useState(false);
   const [portraitDismissed, setPortraitDismissed] = useState(false);
+
+  const aetherFolderOpen = activeChatFolder === 'aether';
+  const activeCharacterChat: LeadershipCharacterId | null =
+    activeChatFolder === 'mayor' || activeChatFolder === 'commander' ? activeChatFolder : null;
+  const anyChatDrawerOpen = activeChatFolder !== null;
 
   const leadershipChat = useLeadershipChat(activeCharacterChat);
 
@@ -172,12 +181,12 @@ export const AppShell: React.FC = () => {
       onTransitionState: (active, label) => {
         setTransitionState({ active, label: label ?? '' });
         if (active) {
-          setActiveCharacterChat(null);
+          setActiveChatFolder((prev) => (prev === 'aether' ? prev : null));
         }
       },
       onOpenCharacterChat: (charId) => {
-        setChatOpen(false);
-        setActiveCharacterChat(charId);
+        setVillagePanelOpen(false);
+        setActiveChatFolder(charId);
       },
     });
 
@@ -234,21 +243,57 @@ export const AppShell: React.FC = () => {
   }, []);
 
   const handleOpenAISettingsFromChat = useCallback(() => {
-    setChatOpen(false);
+    setActiveChatFolder(null);
     setSettingsTab('ai');
     setSettingsOpen(true);
   }, []);
 
   const handleOpenCitizenSettingsFromChat = useCallback(() => {
-    setActiveCharacterChat(null);
+    setActiveChatFolder(null);
     setSettingsTab('citizens');
     setSettingsOpen(true);
   }, []);
 
   const handleToggleCompanionChat = useCallback(() => {
-    setActiveCharacterChat(null);
-    setChatOpen((prev) => !prev);
+    setVillagePanelOpen(false);
+    setActiveChatFolder((prev) => (prev !== null ? null : 'aether'));
   }, []);
+
+  const handleToggleVillagePanel = useCallback(() => {
+    setActiveChatFolder(null);
+    setChatInputFocused(false);
+    setVillagePanelOpen((prev) => !prev);
+  }, []);
+
+  const handleSelectChatFolder = useCallback((folder: AetherChatFolder) => {
+    setVillagePanelOpen(false);
+    setChatInputFocused(false);
+    setActiveChatFolder(folder);
+  }, []);
+
+  const handleApproveVillageTask = useCallback(async (taskId: string) => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    return engineRef.current.approveVillageTask(taskId);
+  }, []);
+
+  const handleRejectVillageTask = useCallback(async (taskId: string) => {
+    if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+    return engineRef.current.rejectVillageTask(taskId);
+  }, []);
+
+  const handleDispatchVillageQuickTask = useCallback(
+    async (options: {
+      leader: LeadershipCharacterId;
+      actionId: VillageOrderActionId;
+      title: string;
+      description: string;
+      params?: VillageOrderParams;
+    }) => {
+      if (!engineRef.current) return { ok: false, summary: 'World engine is not initialized.' };
+      return engineRef.current.dispatchVillageQuickTask(options);
+    },
+    []
+  );
 
   const handleSendCompanionMessage = useCallback(
     async (text: string, fallbackHud: EngineHudSnapshot) => {
@@ -262,6 +307,19 @@ export const AppShell: React.FC = () => {
     async (text: string, fallbackHud: EngineHudSnapshot) => {
       const liveHud = engineRef.current?.getLiveHudSnapshot() ?? fallbackHud;
       return leadershipChat.sendMessage(text, liveHud);
+    },
+    [leadershipChat]
+  );
+
+  const handleConfirmLeadershipOrder = useCallback(
+    async (fallbackHud: EngineHudSnapshot) => {
+      const liveHud = engineRef.current?.getLiveHudSnapshot() ?? fallbackHud;
+      await leadershipChat.confirmPendingOrder(liveHud, async (order) => {
+        if (!engineRef.current) {
+          return { ok: false, summary: 'World engine is not initialized.' };
+        }
+        return engineRef.current.executeConfirmedVillageOrder(order);
+      });
     },
     [leadershipChat]
   );
@@ -307,21 +365,43 @@ export const AppShell: React.FC = () => {
           controlsDisabled={controlsDisabled}
           companionName={companion.companionName}
           aiReady={companion.readiness.ready}
-          chatOpen={chatOpen}
+          chatOpen={anyChatDrawerOpen}
+          villagePanelOpen={villagePanelOpen}
           onJoystickChange={handleJoystickChange}
           onAction={handleAction}
           onInteract={handleInteract}
           onCycleCamera={handleCycleCamera}
           onOpenSettings={() => handleOpenSettings('game')}
           onToggleChat={handleToggleCompanionChat}
+          onToggleVillagePanel={handleToggleVillagePanel}
           onRequestLandscapeLock={viewport.requestLandscapeLock}
         />
       )}
 
-      {/* AETHER AI Companion Slide-in Panel */}
+      {/* Phase 6 Oakridge Living Village Activity & World Owner Governance Drawer */}
+      {isReady && !errorMessage && (
+        <VillageActivityPanel
+          open={villagePanelOpen}
+          civilization={hud.villageCivilization}
+          villageState={hud.villageState}
+          visualHeight={viewport.visualHeight}
+          visualOffsetTop={viewport.visualOffsetTop}
+          compactLandscape={viewport.isCompactLandscape}
+          onApproveTask={handleApproveVillageTask}
+          onRejectTask={handleRejectVillageTask}
+          onDispatchQuickTask={handleDispatchVillageQuickTask}
+          onOpenLeaderChat={(leader) => {
+            setVillagePanelOpen(false);
+            setActiveChatFolder(leader);
+          }}
+          onClose={() => setVillagePanelOpen(false)}
+        />
+      )}
+
+      {/* AETHER AI Companion Slide-in Panel (Main Folder) */}
       {isReady && !errorMessage && (
         <AICompanionPanel
-          open={chatOpen}
+          open={aetherFolderOpen}
           companionName={companion.companionName}
           messages={companion.messages}
           isGenerating={companion.isGenerating}
@@ -338,18 +418,23 @@ export const AppShell: React.FC = () => {
           onResetConversation={companion.resetConversation}
           onClearError={companion.clearError}
           onOpenAISettings={handleOpenAISettingsFromChat}
-          onClose={() => setChatOpen(false)}
+          onSelectFolder={handleSelectChatFolder}
+          onClose={() => setActiveChatFolder(null)}
           onInputFocusChange={setChatInputFocused}
         />
       )}
 
-      {/* Dedicated Mayor Aldric / Commander Lyra AI Chat Panel */}
+      {/* Mayor Aldric & Commander Lyra Private 1-to-1 Subfolders inside AETHER */}
       {isReady && !errorMessage && (
         <CharacterChatPanel
           characterId={activeCharacterChat}
+          companionName={companion.companionName}
           messages={leadershipChat.messages}
           memories={leadershipChat.memories}
           isGenerating={leadershipChat.isGenerating}
+          isExecutingOrder={leadershipChat.isExecutingOrder}
+          pendingOrder={leadershipChat.pendingOrder}
+          unsupportedOrderNotice={leadershipChat.unsupportedOrderNotice}
           statusMessage={leadershipChat.statusMessage}
           errorMessage={leadershipChat.errorMessage}
           readiness={leadershipChat.readiness}
@@ -359,12 +444,16 @@ export const AppShell: React.FC = () => {
           isKeyboardOpen={viewport.isKeyboardOpen}
           compactLandscape={viewport.isCompactLandscape}
           onSendMessage={handleSendLeadershipMessage}
+          onConfirmOrder={handleConfirmLeadershipOrder}
+          onCancelOrder={leadershipChat.cancelPendingOrder}
+          onDismissUnsupportedNotice={leadershipChat.dismissUnsupportedNotice}
           onStopGeneration={leadershipChat.stopGeneration}
           onResetChat={leadershipChat.resetChat}
           onClearMemory={leadershipChat.clearMemory}
           onClearError={leadershipChat.clearError}
           onOpenCitizenSettings={handleOpenCitizenSettingsFromChat}
-          onClose={() => setActiveCharacterChat(null)}
+          onSelectFolder={handleSelectChatFolder}
+          onClose={() => setActiveChatFolder(null)}
           onInputFocusChange={setChatInputFocused}
         />
       )}

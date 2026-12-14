@@ -95,39 +95,51 @@ const KEYFRAMES: TimeKeyframe[] = [
   },
   {
     hour: 16.5,
-    sky: 0x83b6db,
-    fog: 0xb6c8d6,
-    hemiSky: 0xd9d8c7,
-    hemiGround: 0x465634,
-    direct: 0xffe0a8,
-    directIntensity: 1.78,
-    hemiIntensity: 0.94,
-    fillIntensity: 0.38,
-    envIntensity: 0.62,
+    sky: 0x7aaad4,
+    fog: 0xaabed4,
+    hemiSky: 0xc9d2e6,
+    hemiGround: 0x3f4c3d,
+    direct: 0xffd79a,
+    directIntensity: 1.75,
+    hemiIntensity: 0.88,
+    fillIntensity: 0.36,
+    envIntensity: 0.56,
   },
   {
-    hour: 18.5,
-    sky: 0xc96f55,
-    fog: 0xd98766,
-    hemiSky: 0xffa87a,
-    hemiGround: 0x3c2c2a,
-    direct: 0xff8a47,
-    directIntensity: 1.25,
+    hour: 18.15,
+    sky: 0x5c4778,
+    fog: 0x6b5280,
+    hemiSky: 0x8a7bb8,
+    hemiGround: 0x2e2544,
+    direct: 0xff9b6e,
+    directIntensity: 1.38,
     hemiIntensity: 0.72,
-    fillIntensity: 0.3,
-    envIntensity: 0.48,
+    fillIntensity: 0.34,
+    envIntensity: 0.42,
   },
   {
-    hour: 20.3,
-    sky: 0x1d2648,
-    fog: 0x263157,
-    hemiSky: 0x4e649e,
-    hemiGround: 0x181c2b,
-    direct: 0x8cb2eb,
-    directIntensity: 0.58,
-    hemiIntensity: 0.48,
-    fillIntensity: 0.2,
-    envIntensity: 0.32,
+    hour: 19.0,
+    sky: 0x2b2954,
+    fog: 0x353263,
+    hemiSky: 0x686ca8,
+    hemiGround: 0x24203b,
+    direct: 0xff9874,
+    directIntensity: 0.96,
+    hemiIntensity: 0.62,
+    fillIntensity: 0.34,
+    envIntensity: 0.34,
+  },
+  {
+    hour: 20.4,
+    sky: 0x1a2042,
+    fog: 0x232b54,
+    hemiSky: 0x4f609c,
+    hemiGround: 0x181a30,
+    direct: 0x90b0eb,
+    directIntensity: 0.62,
+    hemiIntensity: 0.5,
+    fillIntensity: 0.24,
+    envIntensity: 0.3,
   },
   {
     hour: 24.0,
@@ -152,20 +164,20 @@ export class CelestialLighting {
   private readonly cB = new THREE.Color();
 
   readonly state: CelestialLightingState = {
-    skyColor: new THREE.Color(0x7cb9e8),
-    fogColor: new THREE.Color(0x9bcbe6),
-    hemiSkyColor: new THREE.Color(0xaad8ff),
-    hemiGroundColor: new THREE.Color(0x3b5933),
-    directLightColor: new THREE.Color(0xfff0cf),
-    directLightIntensity: 1.9,
-    hemiIntensity: 1.0,
-    fillIntensity: 0.42,
-    envIntensity: 0.65,
-    lightDir: new THREE.Vector3(0.5, 0.78, 0.38).normalize(),
-    sunDir: new THREE.Vector3(0.5, 0.78, 0.38).normalize(),
-    moonDir: new THREE.Vector3(-0.5, -0.78, -0.38).normalize(),
-    sunElevation: 0.78,
-    nightFactor: 0,
+    skyColor: new THREE.Color(0x3a3466),
+    fogColor: new THREE.Color(0x453e72),
+    hemiSkyColor: new THREE.Color(0x7476b0),
+    hemiGroundColor: new THREE.Color(0x282340),
+    directLightColor: new THREE.Color(0xff9a72),
+    directLightIntensity: 1.15,
+    hemiIntensity: 0.66,
+    fillIntensity: 0.34,
+    envIntensity: 0.38,
+    lightDir: new THREE.Vector3(-0.62, 0.52, 0.46).normalize(),
+    sunDir: new THREE.Vector3(-0.62, 0.52, 0.46).normalize(),
+    moonDir: new THREE.Vector3(0.62, -0.52, -0.46).normalize(),
+    sunElevation: 0.12,
+    nightFactor: 0.72,
   };
 
   evaluate(timeMinutes: number): CelestialLightingState {
@@ -207,19 +219,19 @@ export class CelestialLighting {
     const sunAngle = ((hours - 6) / 24) * Math.PI * 2;
     const sunX = Math.cos(sunAngle);
     const sunY = Math.sin(sunAngle);
-    const sunZ = 0.34;
+    const sunZ = 0.42;
     this.state.sunDir.set(sunX, sunY, sunZ).normalize();
     this.state.moonDir.set(-sunX, -sunY, -0.28).normalize();
     this.state.sunElevation = this.state.sunDir.y;
 
-    // Smooth night factor: 0 when sun > +0.18, 1 when sun < -0.12
-    this.state.nightFactor = 1 - THREE.MathUtils.smoothstep(sunY, -0.12, 0.18);
+    // Smooth golden-hour & dusk ramp: lanterns ignite richly starting around 17:15
+    this.state.nightFactor = 1 - THREE.MathUtils.smoothstep(sunY, -0.06, 0.24);
 
-    // Use sun direction in day, moon direction at night (clamped above horizon for clean shadows)
-    if (sunY >= -0.02) {
-      this.state.lightDir.set(sunX, Math.max(0.24, sunY), sunZ).normalize();
+    // Oblique angled sun/moon direction for crisp diorama shadows on rooftops, stairs, and facades
+    if (sunY >= -0.22) {
+      this.state.lightDir.set(sunX, Math.max(0.42, sunY), sunZ).normalize();
     } else {
-      this.state.lightDir.set(-sunX, Math.max(0.28, -sunY), 0.28).normalize();
+      this.state.lightDir.set(-sunX, Math.max(0.45, -sunY), 0.36).normalize();
     }
 
     return this.state;

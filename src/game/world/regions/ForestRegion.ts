@@ -206,6 +206,9 @@ export class ForestRegion implements WorldRegion, OutdoorRegionAtmosphereHooks {
     this.vegetation.foliageUpperMaterial.color
       .copy(this.baseFoliageUpper)
       .lerp(this.snowTint, coldBlend * 0.7);
+    this.vegetation.palmFrondMaterial.color
+      .copy(this.baseFoliageUpper)
+      .lerp(this.frostTint, coldBlend * 0.52);
     this.vegetation.bushMaterial.color
       .copy(this.baseBushColor)
       .lerp(this.frostTint, coldBlend * 0.55);

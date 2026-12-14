@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { EngineHudSnapshot } from '../../core/GameStateTypes';
+import { analyzeWorldOwnerOrder } from '../actions/VillageActionRegistry';
+import {
+  PendingVillageOrder,
+  VillageActionExecutionResult,
+} from '../actions/VillageActionTypes';
 import { leadershipAIService } from '../leadership/LeadershipAIService';
 import { aiProviderManager } from '../manager/AIProviderManager';
 import { ProviderRequestError } from '../providers/AIProviderAdapter';
@@ -17,6 +22,9 @@ export function useLeadershipChat(activeCharacter: LeadershipCharacterId | null)
   const [config, setConfig] = useState<CharacterAIConfig | null>(null);
   const [readiness, setReadiness] = useState<CharacterReadiness>({ ready: false });
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isExecutingOrder, setIsExecutingOrder] = useState(false);
+  const [pendingOrder, setPendingOrder] = useState<PendingVillageOrder | null>(null);
+  const [unsupportedOrderNotice, setUnsupportedOrderNotice] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -41,9 +49,15 @@ export function useLeadershipChat(activeCharacter: LeadershipCharacterId | null)
   }, []);
 
   useEffect(() => {
-    if (!activeCharacter) return;
+    if (!activeCharacter) {
+      setPendingOrder(null);
+      setUnsupportedOrderNotice(null);
+      return;
+    }
     setErrorMessage(null);
     setStatusMessage(null);
+    setPendingOrder(null);
+    setUnsupportedOrderNotice(null);
     void reloadCharacterState(activeCharacter);
 
     const unsubscribe = aiProviderManager.subscribe(() => {
@@ -59,6 +73,11 @@ export function useLeadershipChat(activeCharacter: LeadershipCharacterId | null)
       if (!activeCharacter || isGenerating) return;
       const trimmed = text.trim();
       if (!trimmed) return;
+
+      // Evaluate allowlisted World Owner orders deterministically (never auto-executes)
+      const orderAnalysis = analyzeWorldOwnerOrder(activeCharacter, trimmed, hud.villageState);
+      setPendingOrder(null);
+      setUnsupportedOrderNotice(null);
 
       const optimisticUser: AIConversationMessage = {
         id: `temp-usr-${Date.now()}`,
@@ -84,6 +103,12 @@ export function useLeadershipChat(activeCharacter: LeadershipCharacterId | null)
         });
 
         await reloadCharacterState(activeCharacter);
+        if (orderAnalysis.proposal) {
+          setPendingOrder(orderAnalysis.proposal);
+        } else if (orderAnalysis.unsupportedNotice) {
+          setUnsupportedOrderNotice(orderAnalysis.unsupportedNotice);
+        }
+
         if (res.switchedFromModel) {
           setStatusMessage(`Switched from ${res.switchedFromModel} to ${res.modelUsed}.`);
         } else {
@@ -105,6 +130,50 @@ export function useLeadershipChat(activeCharacter: LeadershipCharacterId | null)
     [activeCharacter, isGenerating, reloadCharacterState]
   );
 
+  const confirmPendingOrder = useCallback(
+    async (
+      hud: EngineHudSnapshot,
+      executor: (order: PendingVillageOrder) => Promise<VillageActionExecutionResult>
+    ) => {
+      if (!activeCharacter || !pendingOrder || isExecutingOrder) return;
+      const order = pendingOrder;
+      setIsExecutingOrder(true);
+      setErrorMessage(null);
+      try {
+        const res = await executor(order);
+        if (res.ok) {
+          await leadershipAIService.recordConfirmedOrderExecution({
+            characterId: activeCharacter,
+            title: order.title,
+            summary: res.summary,
+            day: hud.clock?.dayCount ?? 1,
+            time: hud.clock?.formattedTime ?? '09:30',
+          });
+          setPendingOrder(null);
+          setStatusMessage(res.summary);
+          await reloadCharacterState(activeCharacter);
+        } else {
+          setPendingOrder(null);
+          setUnsupportedOrderNotice(res.summary);
+        }
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Unable to execute village order.');
+      } finally {
+        setIsExecutingOrder(false);
+      }
+    },
+    [activeCharacter, pendingOrder, isExecutingOrder, reloadCharacterState]
+  );
+
+  const cancelPendingOrder = useCallback(() => {
+    setPendingOrder(null);
+    setStatusMessage('Order cancelled — no changes were made to Oakridge Village.');
+  }, []);
+
+  const dismissUnsupportedNotice = useCallback(() => {
+    setUnsupportedOrderNotice(null);
+  }, []);
+
   const stopGeneration = useCallback(() => {
     abortRef.current?.abort();
   }, []);
@@ -114,6 +183,8 @@ export function useLeadershipChat(activeCharacter: LeadershipCharacterId | null)
     abortRef.current?.abort();
     await leadershipAIService.clearHistory(activeCharacter);
     setMessages([]);
+    setPendingOrder(null);
+    setUnsupportedOrderNotice(null);
     setErrorMessage(null);
     setStatusMessage(null);
   }, [activeCharacter]);
@@ -133,9 +204,15 @@ export function useLeadershipChat(activeCharacter: LeadershipCharacterId | null)
     config,
     readiness,
     isGenerating,
+    isExecutingOrder,
+    pendingOrder,
+    unsupportedOrderNotice,
     statusMessage,
     errorMessage,
     sendMessage,
+    confirmPendingOrder,
+    cancelPendingOrder,
+    dismissUnsupportedNotice,
     stopGeneration,
     resetChat,
     clearMemory,

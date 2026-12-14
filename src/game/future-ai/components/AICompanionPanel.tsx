@@ -13,6 +13,7 @@ import {
 import { EngineHudSnapshot } from '../../core/GameStateTypes';
 import { CompanionReadinessView } from '../hooks/useAICompanion';
 import { AIConversationMessage } from '../types/AIConversationTypes';
+import { AetherChatFolder, AetherSubfolderBar } from './AetherSubfolderBar';
 
 interface AICompanionPanelProps {
   open: boolean;
@@ -32,6 +33,7 @@ interface AICompanionPanelProps {
   onResetConversation: () => Promise<void>;
   onClearError: () => void;
   onOpenAISettings: () => void;
+  onSelectFolder: (folder: AetherChatFolder) => void;
   onClose: () => void;
   onInputFocusChange: (focused: boolean) => void;
 }
@@ -79,6 +81,7 @@ export const AICompanionPanel: React.FC<AICompanionPanelProps> = ({
   onResetConversation,
   onClearError,
   onOpenAISettings,
+  onSelectFolder,
   onClose,
   onInputFocusChange,
 }) => {
@@ -210,6 +213,14 @@ export const AICompanionPanel: React.FC<AICompanionPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Subfolder switcher: AETHER / Mayor / Commander 1-to-1 private channels */}
+      <AetherSubfolderBar
+        activeFolder="aether"
+        companionName={companionName}
+        compact={compactHeader}
+        onSelectFolder={onSelectFolder}
+      />
 
       {/* Inline Reset Chat Confirmation */}
       {confirmReset && (

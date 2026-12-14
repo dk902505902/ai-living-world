@@ -1,5 +1,6 @@
 import { EngineHudSnapshot, WorldRegionId } from '../../core/GameStateTypes';
 import { DUNGEON_INTERACTABLES, DUNGEON_ROOMS } from '../../world/DungeonMapData';
+import { buildVillageActionsStateLine } from '../actions/VillageActionRegistry';
 
 export interface GroundedGameContext {
   regionId: WorldRegionId;
@@ -161,6 +162,9 @@ export function buildCompactGameContextText(hud: EngineHudSnapshot): string {
 
   if (ctx.villageSummaryText) {
     lines.push(ctx.villageSummaryText);
+  }
+  if (hud.villageState || hud.villageCivilization) {
+    lines.push(buildVillageActionsStateLine(hud.villageState, hud.villageCivilization));
   }
 
   return lines.join('\n');

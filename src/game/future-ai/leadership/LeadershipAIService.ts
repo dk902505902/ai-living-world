@@ -87,6 +87,35 @@ export class LeadershipAIService {
     await this.memoryRepo.clearMemory(characterId);
   }
 
+  /**
+   * Persists a confirmed and executed World Owner directive into the character's private memory
+   * and appends a factual execution confirmation entry to that character's chat history.
+   */
+  async recordConfirmedOrderExecution(params: {
+    characterId: LeadershipCharacterId;
+    title: string;
+    summary: string;
+    day: number;
+    time: string;
+  }): Promise<void> {
+    const confirmMsg: AIConversationMessage = {
+      id: makeMessageId('ord'),
+      role: 'assistant',
+      content: `Order confirmed and executed: ${params.summary}`,
+      timestamp: Date.now(),
+      notice: `World Owner Directive · ${params.title}`,
+    };
+    await Promise.all([
+      this.conversationRepo.appendMessages(params.characterId, [confirmMsg]),
+      this.memoryRepo.appendMemory(params.characterId, {
+        category: 'owner_order',
+        summary: `Executed order (${params.title}): ${params.summary}`,
+        day: params.day,
+        time: params.time,
+      }),
+    ]);
+  }
+
   async getReadiness(characterId: LeadershipCharacterId): Promise<CharacterReadiness> {
     await aiProviderManager.initialize();
     const cfg = await this.configRepo.getConfig(characterId);

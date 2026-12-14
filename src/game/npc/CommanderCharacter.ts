@@ -7,7 +7,8 @@ import { CharacterAnimState, CharacterRigBase } from './CharacterRigBase';
 
 /**
  * Commander Lyra — Female Military & Defense Leader of Oakridge Village.
- * Patrols calmly in front of Commander Headquarters and opens Commander AI chat.
+ * Clearly visible articulated 3D armored commander patrolling Commander Headquarters Plaza,
+ * halting and turning crisply to greet the World Owner and open private Commander AI chat.
  */
 export class CommanderCharacter {
   readonly id = 'npc_commander';
@@ -19,32 +20,37 @@ export class CommanderCharacter {
 
   private readonly patrolPoints = [
     { x: COMMANDER_HOME_POS.x, z: COMMANDER_HOME_POS.z, dwell: 5.5 },
-    { x: COMMANDER_HOME_POS.x - 1.2, z: COMMANDER_HOME_POS.z - 4.0, dwell: 4.5 },
-    { x: COMMANDER_HOME_POS.x - 1.0, z: COMMANDER_HOME_POS.z + 3.4, dwell: 4.8 },
+    { x: COMMANDER_HOME_POS.x + 3.4, z: COMMANDER_HOME_POS.z - 2.4, dwell: 4.5 },
+    { x: COMMANDER_HOME_POS.x + 1.8, z: COMMANDER_HOME_POS.z + 3.2, dwell: 4.8 },
   ];
   private waypointIdx = 0;
-  private dwellTimer = 4.0;
+  private dwellTimer = 5.0;
   private currentYaw = COMMANDER_HOME_POS.yaw;
   private isTalking = false;
   private commandGestureTimer = 0;
+  private speechTimer = 0;
 
   constructor(tracker: ResourceTracker) {
     this.rig = new CharacterRigBase(
       {
         bodyType: 'female',
-        heightScale: 0.99,
-        skinColor: 0xe9c2a5,
-        hairColor: 0x6e2b1d, // Auburn braided hair
+        heightScale: 1.08,
+        skinColor: 0xedc6a9,
+        hairColor: 0x8b3320, // Rich auburn braided commander hair
         eyeColor: 0x26483e,
-        tunicColor: 0x3b2a33,
-        accentColor: 0xc89a42,
-        pantsColor: 0x24262e,
-        bootColor: 0x2e201a,
-        capeColor: 0x8b212a, // Crimson garrison cloak
-        armorMetalColor: 0x9aa4b4, // Forged steel cuirass & pauldrons
+        tunicColor: 0x3b222e,
+        accentColor: 0xe6b44c, // Gold trim & hilt
+        pantsColor: 0x242834,
+        bootColor: 0x2f211c,
+        capeColor: 0xb91c26, // Vivid crimson garrison commander cloak
+        armorMetalColor: 0xc2ccd9, // Bright forged steel cuirass & pauldrons
+        hasCirclet: true,
         hairStyle: 'braid_commander',
         heldProp: 'sheathed_sword',
-        ringColor: 0xe6655c,
+        ringColor: 0xf87171,
+        nameplateTitle: 'Commander Lyra',
+        nameplateSubtitle: 'Commander HQ · Defense',
+        nameplateAccent: '#f87171',
       },
       tracker
     );
@@ -57,7 +63,7 @@ export class CommanderCharacter {
     this.collider = {
       x: COMMANDER_HOME_POS.x,
       z: COMMANDER_HOME_POS.z,
-      radius: 0.62,
+      radius: 0.65,
     };
 
     this.interactable = {
@@ -69,8 +75,8 @@ export class CommanderCharacter {
         discoveredText: 'Commander Lyra stands ready for defense reports and directives.',
         x: COMMANDER_HOME_POS.x,
         z: COMMANDER_HOME_POS.z,
-        radius: 0.62,
-        interactRange: 3.6,
+        radius: 0.65,
+        interactRange: 4.0,
         isRelic: false,
       },
       group: this.root,
@@ -81,8 +87,18 @@ export class CommanderCharacter {
   setTalking(active: boolean): void {
     this.isTalking = active;
     if (active) {
-      this.commandGestureTimer = 3.2;
+      this.commandGestureTimer = 3.6;
     }
+  }
+
+  showSpeechBubble(text: string | null, durationSec = 5.5): void {
+    if (!text) {
+      this.speechTimer = 0;
+      this.rig.setSpeechBubble(null);
+      return;
+    }
+    this.speechTimer = durationSec;
+    this.rig.setSpeechBubble(text, '#f87171');
   }
 
   getLocationSummary(): string {
@@ -90,6 +106,14 @@ export class CommanderCharacter {
   }
 
   update(dt: number, playerX: number, playerZ: number): void {
+    if (this.speechTimer > 0) {
+      this.speechTimer -= dt;
+      if (this.speechTimer <= 0) {
+        this.speechTimer = 0;
+        this.rig.setSpeechBubble(null);
+      }
+    }
+
     const dxP = playerX - this.root.position.x;
     const dzP = playerZ - this.root.position.z;
     const distToPlayer = Math.hypot(dxP, dzP);
@@ -102,9 +126,14 @@ export class CommanderCharacter {
     let speedNorm = 0;
 
     // Halt patrol respectfully whenever the World Owner approaches or speaks
-    if (this.isTalking || distToPlayer < 4.6) {
+    if (this.isTalking || distToPlayer < 5.6) {
       this.rotateToward(Math.atan2(dxP, dzP), dt);
-      animState = this.isTalking || this.commandGestureTimer > 0 ? 'command' : 'idle';
+      animState =
+        this.isTalking || this.commandGestureTimer > 0
+          ? 'command'
+          : distToPlayer < 3.4
+            ? 'talk'
+            : 'idle';
     } else if (this.dwellTimer > 0) {
       this.dwellTimer -= dt;
       this.rotateToward(-Math.PI / 2, dt);
@@ -141,7 +170,7 @@ export class CommanderCharacter {
     let delta = desiredYaw - this.currentYaw;
     while (delta > Math.PI) delta -= Math.PI * 2;
     while (delta < -Math.PI) delta += Math.PI * 2;
-    this.currentYaw += delta * Math.min(1, dt * 5.0);
+    this.currentYaw += delta * Math.min(1, dt * 5.2);
     this.root.rotation.y = this.currentYaw;
   }
 }

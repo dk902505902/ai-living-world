@@ -289,13 +289,22 @@ export class LandmarkManager {
     const g = new THREE.Group();
     g.name = 'TimberStreamBridge';
 
+    const bridgeLanternMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0xffdf94,
+        emissive: 0xff9b32,
+        emissiveIntensity: 1.45,
+        roughness: 0.25,
+      })
+    );
+
     // Arched plank deck spanning z = -16.8 to z = -7.2
     const plankCount = 15;
     const plankGeo = new THREE.BoxGeometry(4.8, 0.18, 0.56);
     for (let i = 0; i < plankCount; i++) {
       const z = -16.4 + (i / (plankCount - 1)) * 8.8;
       const arch = Math.cos(((z + 12.0) / 4.6) * (Math.PI * 0.5));
-      const y = 0.36 + Math.max(0, arch) * 0.34;
+      const y = 0.36 + Math.max(0, arch) * 0.36;
       const plank = new THREE.Mesh(plankGeo, this.materials.woodBarrel);
       plank.position.set(0, y, z);
       plank.castShadow = true;
@@ -303,33 +312,96 @@ export class LandmarkManager {
       g.add(plank);
     }
 
-    // Timber posts & handrails on left and right edges
-    const postGeo = new THREE.CylinderGeometry(0.12, 0.14, 1.35, 6);
-    for (const sideX of [-2.35, 2.35]) {
+    // Carved stone bridge entrance abutments + arched handrails + corner glowing lanterns
+    const postGeo = new THREE.CylinderGeometry(0.13, 0.15, 1.55, 8);
+    const abutmentGeo = new THREE.BoxGeometry(0.92, 1.45, 0.92);
+    for (const sideX of [-2.38, 2.38]) {
       for (const pz of [-16.0, -13.3, -10.7, -8.0]) {
         const y = getForestTerrainHeight(0, pz);
-        const post = new THREE.Mesh(postGeo, this.materials.woodCrate);
-        post.position.set(sideX, y + 0.55, pz);
-        post.castShadow = true;
-        g.add(post);
+        const isEnd = pz === -16.0 || pz === -8.0;
+        if (isEnd) {
+          const abutment = new THREE.Mesh(abutmentGeo, this.materials.pillarStone);
+          abutment.position.set(sideX, y + 0.65, pz);
+          abutment.castShadow = true;
+          abutment.receiveShadow = true;
+          g.add(abutment);
+
+          // Warm hanging bridge lantern crowning each corner abutment
+          const lanternPost = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.06, 0.08, 0.95, 6),
+            this.materials.forgedIron
+          );
+          lanternPost.position.set(sideX, y + 1.75, pz);
+          g.add(lanternPost);
+
+          const lanternGlow = new THREE.Mesh(
+            new THREE.BoxGeometry(0.28, 0.38, 0.28),
+            bridgeLanternMat
+          );
+          lanternGlow.position.set(sideX, y + 2.28, pz);
+          g.add(lanternGlow);
+        } else {
+          const post = new THREE.Mesh(postGeo, this.materials.woodCrate);
+          post.position.set(sideX, y + 0.62, pz);
+          post.castShadow = true;
+          g.add(post);
+        }
       }
 
       const rail = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.14, 8.6),
+        new THREE.BoxGeometry(0.16, 0.16, 8.6),
         this.materials.woodBarrel
       );
-      rail.position.set(sideX, 1.32, -12.0);
+      rail.position.set(sideX, 1.42, -12.0);
       g.add(rail);
+
+      const lowerRail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 0.12, 8.6),
+        this.materials.woodCrate
+      );
+      lowerRail.position.set(sideX, 0.96, -12.0);
+      g.add(lowerRail);
     }
 
     // Stone piers anchored into the stream bed
-    const pierGeo = new THREE.BoxGeometry(1.1, 1.9, 1.1);
+    const pierGeo = new THREE.BoxGeometry(1.15, 2.0, 1.15);
     for (const sx of [-2.1, 2.1]) {
       for (const sz of [-14.8, -9.2]) {
         const pier = new THREE.Mesh(pierGeo, this.materials.pillarStone);
         pier.position.set(sx, -0.45, sz);
         g.add(pier);
       }
+    }
+
+    // Warm trailside guide lanterns along the northern forest road toward Oakridge Village
+    const trailLanternSpots = [
+      { x: -3.1, z: 15.0 },
+      { x: 3.1, z: -2.0 },
+      { x: -2.8, z: -25.0 },
+      { x: 7.4, z: -34.0 },
+      { x: 0.6, z: -48.0 },
+    ];
+    const poleGeo = new THREE.CylinderGeometry(0.08, 0.11, 2.9, 6);
+    for (const spot of trailLanternSpots) {
+      const sy = getForestTerrainHeight(spot.x, spot.z);
+      const pole = new THREE.Mesh(poleGeo, this.materials.woodCrate);
+      pole.position.set(spot.x, sy + 1.45, spot.z);
+      pole.castShadow = true;
+      g.add(pole);
+
+      const cap = new THREE.Mesh(
+        new THREE.ConeGeometry(0.32, 0.24, 6),
+        this.materials.forgedIron
+      );
+      cap.position.set(spot.x, sy + 3.05, spot.z);
+      g.add(cap);
+
+      const bulb = new THREE.Mesh(
+        new THREE.BoxGeometry(0.26, 0.36, 0.26),
+        bridgeLanternMat
+      );
+      bulb.position.set(spot.x, sy + 2.78, spot.z);
+      g.add(bulb);
     }
 
     // Bridge side rail colliders so player walks across deck cleanly

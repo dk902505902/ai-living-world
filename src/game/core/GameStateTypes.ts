@@ -1,7 +1,9 @@
 import { ActiveInteractablePrompt } from '../interaction/InteractionSystem';
+import { VillageCivilizationSnapshot } from '../future-civilization/VillageCivilizationTypes';
 import { VillagePopulationSummary } from '../npc/DummyVillagerSystem';
 import { PlayerAnimState } from '../player/PlayerModel';
 import { GraphicsQuality } from '../rendering/GraphicsConfig';
+import { VillageDynamicState } from '../world/regions/VillageMapData';
 import { WorldClockSnapshot } from '../world/time/WorldClock';
 import { WeatherSnapshot } from '../world/weather/WeatherTypes';
 import { PerformanceMetrics } from './PerformanceMonitor';
@@ -55,6 +57,8 @@ export interface EngineHudSnapshot {
   clock: WorldClockSnapshot;
   weather: WeatherSnapshot;
   villageSummary?: VillagePopulationSummary;
+  villageState?: VillageDynamicState;
+  villageCivilization?: VillageCivilizationSnapshot;
 }
 
 export interface EngineCallbacks {

@@ -1,28 +1,38 @@
 import * as THREE from 'three';
 import { ResourceTracker } from '../core/ResourceTracker';
+import {
+  buildVillagerPlayerGreeting,
+  generateNpcToNpcExchange,
+  getActiveTaskSpeechLine,
+} from '../future-civilization/LocalDialogueEngine';
+import {
+  SavedVillagerState,
+  ScheduleBlock,
+  VillagerIdentityProfile,
+  VillagerNeeds,
+  VillagerOccupation,
+  VillagerRuntimeSnapshot,
+  VillageSocialEvent,
+  VillageTask,
+} from '../future-civilization/VillageCivilizationTypes';
+import {
+  createInitialVillagerNeeds,
+  OAKRIDGE_VILLAGER_PROFILES,
+  resolveScheduledRoutine,
+  resolveScheduleBlock,
+  stepVillagerNeeds,
+} from '../future-civilization/VillagerScheduleEngine';
+import { NpcPositionMap, VillageTaskCoordinator } from '../future-civilization/VillageTaskCoordinator';
 import { GraphicsQuality } from '../rendering/GraphicsConfig';
 import { InteractableSceneObject } from '../world/DungeonBuilder';
-import { VILLAGER_STATIONS } from '../world/regions/VillageMapData';
+import {
+  VILLAGER_STATIONS,
+  VillageGuardPost,
+} from '../world/regions/VillageMapData';
+import { WeatherType } from '../world/weather/WeatherTypes';
 import { CharacterAnimState, CharacterRigBase, CharacterRigStyle } from './CharacterRigBase';
 
-export type VillagerRole =
-  | 'farmer'
-  | 'merchant'
-  | 'blacksmith'
-  | 'guard'
-  | 'builder'
-  | 'villager';
-
-export interface VillagerBlueprint {
-  id: string;
-  name: string;
-  role: VillagerRole;
-  roleLabel: string;
-  route: string[];
-  workState: CharacterAnimState;
-  greetings: string[];
-  style: CharacterRigStyle;
-}
+export type VillagerRole = VillagerOccupation;
 
 export interface VillagePopulationSummary {
   totalVillagers: number;
@@ -33,288 +43,274 @@ export interface VillagePopulationSummary {
   recentActivity: string;
 }
 
-const ACTIVE_COUNT_BY_QUALITY: Record<GraphicsQuality, number> = {
-  high: 10,
-  balanced: 7,
-  performance: 5,
-};
-
-const VILLAGER_BLUEPRINTS: VillagerBlueprint[] = [
-  {
-    id: 'villager_farmer_1',
-    name: 'Bram',
-    role: 'farmer',
-    roleLabel: 'Farmer',
-    route: ['farm_plot', 'marketplace_south', 'gathering_well'],
-    workState: 'work',
-    greetings: [
-      'Good soil this season! Bring word to Mayor Aldric if you need larger grain stores.',
-      'Morning! The road from the Whispering Forest has been quiet today.',
-    ],
-    style: {
-      bodyType: 'male',
-      skinColor: 0xdca984,
-      hairColor: 0x5c3e28,
-      tunicColor: 0x5d7244,
-      accentColor: 0x9b794a,
-      pantsColor: 0x45392e,
-      bootColor: 0x3a281d,
-      hatType: 'straw',
-    },
-  },
-  {
-    id: 'villager_farmer_2',
-    name: 'Tessa',
-    role: 'farmer',
-    roleLabel: 'Farmer',
-    route: ['farm_plot', 'town_square', 'gathering_well'],
-    workState: 'work',
-    greetings: [
-      'Fresh turnips and herbs straight from the south garden!',
-      'Rain helps the crops, though we hurry indoors when thunder rolls.',
-    ],
-    style: {
-      bodyType: 'female',
-      skinColor: 0xe6bc9c,
-      hairColor: 0x875534,
-      tunicColor: 0x6f7f48,
-      accentColor: 0xb99a5f,
-      pantsColor: 0x4a3d33,
-      bootColor: 0x3b2a20,
-      hairStyle: 'bun',
-    },
-  },
-  {
-    id: 'villager_merchant_1',
-    name: 'Oren',
-    role: 'merchant',
-    roleLabel: 'Merchant',
-    route: ['marketplace_west', 'marketplace_south', 'town_square'],
-    workState: 'talk',
-    greetings: [
-      'Welcome to Oakridge Marketplace! Fine spices, cloth, and travel lanterns.',
-      'Trade is steady when the forest road stays clear of trouble.',
-    ],
-    style: {
-      bodyType: 'male',
-      skinColor: 0xd8a682,
-      hairColor: 0x3d2e28,
-      tunicColor: 0x8a3d36,
-      accentColor: 0xd4a448,
-      pantsColor: 0x352c2b,
-      bootColor: 0x2f2119,
-      hatType: 'cap',
-    },
-  },
-  {
-    id: 'villager_merchant_2',
-    name: 'Mira',
-    role: 'merchant',
-    roleLabel: 'Merchant',
-    route: ['marketplace_south', 'town_hall_steps', 'marketplace_west'],
-    workState: 'talk',
-    greetings: [
-      'I just delivered our weekly ledger to Mayor Aldric at Town Hall.',
-      'Looking for supplies? The market stalls are open from dawn till dusk.',
-    ],
-    style: {
-      bodyType: 'female',
-      skinColor: 0xe4ba99,
-      hairColor: 0x2d2424,
-      tunicColor: 0x36646e,
-      accentColor: 0xd5b162,
-      pantsColor: 0x302c32,
-      bootColor: 0x33241c,
-      hairStyle: 'bun',
-    },
-  },
-  {
-    id: 'villager_blacksmith_1',
-    name: 'Doran',
-    role: 'blacksmith',
-    roleLabel: 'Blacksmith',
-    route: ['blacksmith_forge', 'town_square', 'blacksmith_forge'],
-    workState: 'work',
-    greetings: [
-      'The forge burns hot! Keeping Commander Lyra’s spears sharp and hinges oiled.',
-      'Nothing beats good ironwork when winter frost creeps into the valley.',
-    ],
-    style: {
-      bodyType: 'male',
-      heightScale: 1.06,
-      skinColor: 0xd4a17e,
-      hairColor: 0x2c2624,
-      tunicColor: 0x4b423f,
-      accentColor: 0x7c5a3e,
-      pantsColor: 0x2d2a2d,
-      bootColor: 0x261c17,
-      hasBeard: true,
-      heldProp: 'hammer',
-    },
-  },
-  {
-    id: 'villager_guard_1',
-    name: 'Guard Henrik',
-    role: 'guard',
-    roleLabel: 'Village Guard',
-    route: ['south_gate_watch', 'town_square', 'commander_post'],
-    workState: 'idle',
-    greetings: [
-      'South Gate is secure, World Owner. All travelers from Whispering Forest accounted for.',
-      'Commander Lyra keeps our watch rotations disciplined and alert.',
-    ],
-    style: {
-      bodyType: 'male',
-      skinColor: 0xdfb28f,
-      hairColor: 0x4d3a2c,
-      tunicColor: 0x6c242c,
-      accentColor: 0xc29848,
-      pantsColor: 0x2c303a,
-      bootColor: 0x2b1f1a,
-      armorMetalColor: 0x8d97a6,
-      hatType: 'helm',
-      heldProp: 'spear',
-    },
-  },
-  {
-    id: 'villager_guard_2',
-    name: 'Guard Freya',
-    role: 'guard',
-    roleLabel: 'Village Guard',
-    route: ['north_gate_watch', 'town_hall_steps', 'commander_post'],
-    workState: 'idle',
-    greetings: [
-      'Northern perimeter is clear. Report to Commander Lyra if you want new patrol priorities.',
-      'Stay warm if the snow rolls in—the lanterns stay lit all night.',
-    ],
-    style: {
-      bodyType: 'female',
-      skinColor: 0xe6be9e,
-      hairColor: 0x7c4f2b,
-      tunicColor: 0x6c242c,
-      accentColor: 0xc29848,
-      pantsColor: 0x2c303a,
-      bootColor: 0x2b1f1a,
-      armorMetalColor: 0x8d97a6,
-      hatType: 'helm',
-      heldProp: 'spear',
-    },
-  },
-  {
-    id: 'villager_builder_1',
-    name: 'Garrick',
-    role: 'builder',
-    roleLabel: 'Builder',
-    route: ['builder_yard', 'town_hall_steps', 'blacksmith_forge'],
-    workState: 'work',
-    greetings: [
-      'Seasoned oak beams stacked and ready whenever Mayor Aldric plans new cottages.',
-      'We patched the Town Hall roof just before the last storm.',
-    ],
-    style: {
-      bodyType: 'male',
-      skinColor: 0xd9a784,
-      hairColor: 0x5c4635,
-      tunicColor: 0x7c5d3f,
-      accentColor: 0xb18c53,
-      pantsColor: 0x3b3532,
-      bootColor: 0x35261c,
-      heldProp: 'hammer',
-    },
-  },
-  {
-    id: 'villager_citizen_1',
-    name: 'Elara',
-    role: 'villager',
-    roleLabel: 'Villager',
-    route: ['gathering_well', 'town_square', 'marketplace_west'],
-    workState: 'talk',
-    greetings: [
-      'It feels safer knowing the ancient dungeon road is watched and Oakridge is growing.',
-      'The town square fountain looks wonderful at sunset.',
-    ],
-    style: {
-      bodyType: 'female',
-      skinColor: 0xe9c3a4,
-      hairColor: 0x4b3326,
-      tunicColor: 0x4f6488,
-      accentColor: 0xc7a76c,
-      pantsColor: 0x3c3742,
-      bootColor: 0x34261e,
-      hairStyle: 'bun',
-    },
-  },
-  {
-    id: 'villager_citizen_2',
-    name: 'Rowan',
-    role: 'villager',
-    roleLabel: 'Villager',
-    route: ['town_square', 'gathering_well', 'town_hall_steps'],
-    workState: 'idle',
-    greetings: [
-      'Greetings! Oakridge is small now, but everyone pitches in to keep it lively.',
-      'Have you spoken with Mayor Aldric and Commander Lyra yet?',
-    ],
-    style: {
-      bodyType: 'male',
-      skinColor: 0xe1b593,
-      hairColor: 0x6b4f34,
-      tunicColor: 0x546858,
-      accentColor: 0xb4965b,
-      pantsColor: 0x383330,
-      bootColor: 0x33241b,
-    },
-  },
-];
-
-interface VillagerAgent {
-  blueprint: VillagerBlueprint;
-  rig: CharacterRigBase;
-  interactable: InteractableSceneObject;
-  x: number;
-  z: number;
-  yaw: number;
-  routeIndex: number;
-  state: 'walk' | 'work' | 'talk' | 'rest';
-  stateTimer: number;
-  speed: number;
-  greetingIndex: number;
-  active: boolean;
+interface VillagerVisualStyle {
+  id: string;
+  minQuality: 'performance' | 'balanced' | 'high';
+  walkSpeed: number;
+  style: CharacterRigStyle;
 }
 
+interface VillagerAgent {
+  profile: VillagerIdentityProfile;
+  visual: VillagerVisualStyle;
+  rig: CharacterRigBase;
+  interactable: InteractableSceneObject;
+  currentYaw: number;
+  subCycle: number;
+  subCycleTimer: number;
+  dwellTimer: number;
+  socialTimer: number;
+  socialPartnerId: string | null;
+  socialCooldown: number;
+  speechTimer: number;
+  lastSpeech: string | null;
+  lastInteractionWith: string | null;
+  needs: VillagerNeeds;
+  scheduleBlock: ScheduleBlock;
+  currentActivity: string;
+  currentStationId: string;
+  currentStationLabel: string;
+  assignedTaskId: string | null;
+  isResting: boolean;
+  visible: boolean;
+  lodAccum: number;
+}
+
+const VILLAGER_VISUAL_STYLES: Record<string, VillagerVisualStyle> = {
+  villager_farmer_1: {
+    id: 'villager_farmer_1',
+    minQuality: 'performance',
+    walkSpeed: 1.55,
+    style: {
+      bodyType: 'male',
+      heightScale: 0.99,
+      skinColor: 0xe2b793,
+      hairColor: 0x5c3c24,
+      tunicColor: 0x6c7c3d,
+      accentColor: 0xb98b44,
+      pantsColor: 0x4b3f33,
+      bootColor: 0x3b2a1e,
+      hatType: 'straw',
+      hairStyle: 'cropped',
+    },
+  },
+  villager_merchant_1: {
+    id: 'villager_merchant_1',
+    minQuality: 'performance',
+    walkSpeed: 1.48,
+    style: {
+      bodyType: 'male',
+      heightScale: 1.0,
+      skinColor: 0xe6be9a,
+      hairColor: 0x3f2d24,
+      tunicColor: 0x854132,
+      accentColor: 0xd9a84e,
+      pantsColor: 0x332b2d,
+      bootColor: 0x452f22,
+      hatType: 'cap',
+      hasBeard: true,
+      hairStyle: 'cropped',
+    },
+  },
+  villager_blacksmith_1: {
+    id: 'villager_blacksmith_1',
+    minQuality: 'performance',
+    walkSpeed: 1.38,
+    style: {
+      bodyType: 'male',
+      heightScale: 1.05,
+      skinColor: 0xd9ac88,
+      hairColor: 0x262120,
+      tunicColor: 0x443b38,
+      accentColor: 0x8f6b47,
+      pantsColor: 0x2c292b,
+      bootColor: 0x2c2019,
+      hasBeard: true,
+      heldProp: 'hammer',
+      hairStyle: 'cropped',
+    },
+  },
+  villager_guard_1: {
+    id: 'villager_guard_1',
+    minQuality: 'performance',
+    walkSpeed: 1.85,
+    style: {
+      bodyType: 'male',
+      heightScale: 1.03,
+      skinColor: 0xe2b995,
+      hairColor: 0x473324,
+      tunicColor: 0x58242e,
+      accentColor: 0xcba14a,
+      pantsColor: 0x2c303a,
+      bootColor: 0x2b201a,
+      armorMetalColor: 0x9aa4b2,
+      hatType: 'helm',
+      heldProp: 'spear',
+    },
+  },
+  villager_guard_2: {
+    id: 'villager_guard_2',
+    minQuality: 'performance',
+    walkSpeed: 1.9,
+    style: {
+      bodyType: 'female',
+      heightScale: 0.99,
+      skinColor: 0xe8c19e,
+      hairColor: 0x5a3123,
+      tunicColor: 0x58242e,
+      accentColor: 0xcba14a,
+      pantsColor: 0x2c303a,
+      bootColor: 0x2b201a,
+      armorMetalColor: 0x9aa4b2,
+      hatType: 'helm',
+      heldProp: 'spear',
+    },
+  },
+  villager_builder_1: {
+    id: 'villager_builder_1',
+    minQuality: 'performance',
+    walkSpeed: 1.56,
+    style: {
+      bodyType: 'male',
+      heightScale: 1.02,
+      skinColor: 0xddb28e,
+      hairColor: 0x60412c,
+      tunicColor: 0x7a5c3c,
+      accentColor: 0xbfa065,
+      pantsColor: 0x3b352f,
+      bootColor: 0x38281c,
+      heldProp: 'hammer',
+      hairStyle: 'cropped',
+    },
+  },
+  villager_merchant_2: {
+    id: 'villager_merchant_2',
+    minQuality: 'balanced',
+    walkSpeed: 1.45,
+    style: {
+      bodyType: 'female',
+      heightScale: 0.96,
+      skinColor: 0xeac4a2,
+      hairColor: 0x4a2c22,
+      tunicColor: 0x38666a,
+      accentColor: 0xe3b868,
+      pantsColor: 0x302e38,
+      bootColor: 0x453023,
+      hairStyle: 'bun',
+    },
+  },
+  villager_citizen_1: {
+    id: 'villager_citizen_1',
+    minQuality: 'balanced',
+    walkSpeed: 1.48,
+    style: {
+      bodyType: 'female',
+      heightScale: 0.96,
+      skinColor: 0xedc8a8,
+      hairColor: 0x6b4528,
+      tunicColor: 0x535e86,
+      accentColor: 0xd4b678,
+      pantsColor: 0x333544,
+      bootColor: 0x473326,
+      hairStyle: 'bun',
+    },
+  },
+  villager_farmer_2: {
+    id: 'villager_farmer_2',
+    minQuality: 'high',
+    walkSpeed: 1.44,
+    style: {
+      bodyType: 'female',
+      heightScale: 0.95,
+      skinColor: 0xe7bfa0,
+      hairColor: 0x7a5130,
+      tunicColor: 0x5c7548,
+      accentColor: 0xcfb068,
+      pantsColor: 0x463c32,
+      bootColor: 0x3f2d21,
+      hatType: 'straw',
+      hairStyle: 'bun',
+    },
+  },
+  villager_citizen_2: {
+    id: 'villager_citizen_2',
+    minQuality: 'high',
+    walkSpeed: 1.54,
+    style: {
+      bodyType: 'male',
+      heightScale: 0.99,
+      skinColor: 0xe4bc9a,
+      hairColor: 0x523724,
+      tunicColor: 0x49614a,
+      accentColor: 0xb9985a,
+      pantsColor: 0x33302c,
+      bootColor: 0x3c2b1f,
+      hairStyle: 'cropped',
+    },
+  },
+};
+
+function lerpYaw(current: number, target: number, alpha: number): number {
+  let delta = target - current;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  return current + delta * alpha;
+}
+
+const ROLE_ACCENT_HEX: Record<VillagerRole, string> = {
+  farmer: '#86efac',
+  merchant: '#fcd34d',
+  blacksmith: '#fdba74',
+  builder: '#fbbf24',
+  guard: '#fca5a5',
+  villager: '#93c5fd',
+};
+
 /**
- * Lightweight zero-API-cost autonomous village population system.
- * Villagers walk between Oakridge landmarks, perform role animations, rest,
- * and deliver quick predefined greetings when the player interacts with them.
+ * Autonomous Living Villager System (Phase 6) — zero external AI API cost.
+ * Drives 10 distinct named citizens with clock-based daily schedules, weather sheltering,
+ * basic needs, local NPC-to-NPC conversations with floating 3D speech bubbles,
+ * physical execution of leadership-assigned tasks, and mobile distance-LOD optimization.
  */
 export class DummyVillagerSystem {
   readonly root = new THREE.Group();
   readonly interactables: InteractableSceneObject[] = [];
+
   private readonly agents: VillagerAgent[] = [];
-  private activeCount = 7;
+  private guardPost: VillageGuardPost = 'standard';
+  private stormWatchActive = false;
+  private gatheringTimer = 0;
+  private activeHours = 18.75;
+  private activeWeather: WeatherType = 'sunny';
+  private activeTimeFormatted = '18:45';
+  private socialCheckAccum = 0;
+  private socialSeedCounter = 1;
+  private recentSocialEvents: VillageSocialEvent[] = [];
 
   constructor(tracker: ResourceTracker, initialQuality: GraphicsQuality) {
-    this.root.name = 'OakridgeDummyVillagers';
+    this.root.name = 'OakridgeVillagers';
 
-    VILLAGER_BLUEPRINTS.forEach((bp, idx) => {
-      const rig = new CharacterRigBase(bp.style, tracker);
-      const startStation = VILLAGER_STATIONS[bp.route[0]] ?? VILLAGER_STATIONS.town_square;
-      const offsetAngle = idx * 1.15;
-      const startX = startStation.x + Math.cos(offsetAngle) * 1.1;
-      const startZ = startStation.z + Math.sin(offsetAngle) * 1.1;
+    OAKRIDGE_VILLAGER_PROFILES.forEach((profile, idx) => {
+      const visual = VILLAGER_VISUAL_STYLES[profile.id];
+      const rig = new CharacterRigBase(visual.style, tracker);
+      const startStation = VILLAGER_STATIONS[profile.workStationId] ?? VILLAGER_STATIONS.town_square;
 
-      rig.root.name = `Villager_${bp.id}`;
+      const offsetAngle = (idx / OAKRIDGE_VILLAGER_PROFILES.length) * Math.PI * 2;
+      const startX = startStation.x + Math.cos(offsetAngle) * 0.9;
+      const startZ = startStation.z + Math.sin(offsetAngle) * 0.9;
       rig.root.position.set(startX, 0, startZ);
       rig.root.rotation.y = startStation.facingYaw;
+      rig.root.name = `Villager_${profile.name}`;
       this.root.add(rig.root);
 
+      const roleTitle = profile.role.charAt(0).toUpperCase() + profile.role.slice(1);
       const interactable: InteractableSceneObject = {
         def: {
-          id: bp.id,
+          id: profile.id,
           type: 'npc',
-          title: `${bp.name} (${bp.roleLabel})`,
+          title: `${profile.name} (${roleTitle})`,
           actionLabel: 'Greet',
-          discoveredText: bp.greetings[0],
+          discoveredText: `${profile.name} · ${profile.personality}`,
           x: startX,
           z: startZ,
           radius: 0.45,
@@ -327,55 +323,201 @@ export class DummyVillagerSystem {
       this.interactables.push(interactable);
 
       this.agents.push({
-        blueprint: bp,
+        profile,
+        visual,
         rig,
         interactable,
-        x: startX,
-        z: startZ,
-        yaw: startStation.facingYaw,
-        routeIndex: 0,
-        state: idx % 2 === 0 ? 'work' : 'walk',
-        stateTimer: 3.5 + (idx % 4) * 2.2,
-        speed: 1.45 + (idx % 3) * 0.18,
-        greetingIndex: 0,
-        active: true,
+        currentYaw: startStation.facingYaw,
+        subCycle: idx % 3,
+        subCycleTimer: 11 + idx * 1.9,
+        dwellTimer: 2 + (idx % 4) * 1.5,
+        socialTimer: 0,
+        socialPartnerId: null,
+        socialCooldown: 6 + idx * 1.3,
+        speechTimer: 0,
+        lastSpeech: null,
+        lastInteractionWith: null,
+        needs: createInitialVillagerNeeds(idx),
+        scheduleBlock: resolveScheduleBlock(this.activeHours),
+        currentActivity: 'Starting daily routine',
+        currentStationId: startStation.id,
+        currentStationLabel: startStation.label,
+        assignedTaskId: null,
+        isResting: false,
+        visible: true,
+        lodAccum: (idx % 3) * 0.04,
       });
     });
 
     this.applyQuality(initialQuality);
   }
 
-  applyQuality(quality: GraphicsQuality): void {
-    this.activeCount = ACTIVE_COUNT_BY_QUALITY[quality];
-    this.agents.forEach((agent, idx) => {
-      agent.active = idx < this.activeCount;
-      agent.rig.root.visible = agent.active;
-      // Push inactive villagers out of interaction reach cleanly
-      if (!agent.active) {
-        agent.interactable.def.x = 9999;
-        agent.interactable.def.z = 9999;
-      } else {
-        agent.interactable.def.x = agent.x;
-        agent.interactable.def.z = agent.z;
+  setGuardPost(post: VillageGuardPost): void {
+    this.guardPost = post;
+    for (const agent of this.agents) {
+      if (agent.profile.role === 'guard') {
+        agent.dwellTimer = 0.2;
       }
-    });
+    }
   }
 
-  triggerVillagerGreeting(villagerId: string): { title: string; message: string } | null {
-    const agent = this.agents.find((a) => a.blueprint.id === villagerId && a.active);
+  setStormWatch(active: boolean): void {
+    this.stormWatchActive = active;
+    if (active) {
+      for (const agent of this.agents) {
+        if (agent.profile.role === 'guard') {
+          agent.dwellTimer = 0.2;
+        }
+      }
+    }
+  }
+
+  triggerTownSquareGathering(durationSec = 40): void {
+    this.gatheringTimer = Math.max(this.gatheringTimer, durationSec);
+    for (const agent of this.agents) {
+      if (agent.profile.role !== 'guard') {
+        agent.dwellTimer = 0.1;
+        agent.socialTimer = 0;
+        agent.socialPartnerId = null;
+      }
+    }
+  }
+
+  applyQuality(quality: GraphicsQuality): void {
+    for (const agent of this.agents) {
+      const allowed =
+        quality === 'high'
+          ? true
+          : quality === 'balanced'
+            ? agent.visual.minQuality !== 'high'
+            : agent.visual.minQuality === 'performance';
+      agent.visible = allowed;
+      agent.rig.root.visible = allowed;
+      if (!allowed) {
+        agent.rig.setSpeechBubble(null);
+      }
+    }
+  }
+
+  getNpcPositions(): NpcPositionMap {
+    const map: NpcPositionMap = {};
+    for (const agent of this.agents) {
+      map[agent.profile.id] = {
+        x: agent.rig.root.position.x,
+        z: agent.rig.root.position.z,
+      };
+    }
+    return map;
+  }
+
+  getAverageMorale(): number {
+    let sum = 0;
+    let count = 0;
+    for (const agent of this.agents) {
+      if (!agent.visible) continue;
+      sum +=
+        agent.needs.energy * 0.34 +
+        agent.needs.workSatisfaction * 0.34 +
+        agent.needs.social * 0.32;
+      count += 1;
+    }
+    return count > 0 ? sum / count : 76;
+  }
+
+  getRecentSocialEvents(): VillageSocialEvent[] {
+    return this.recentSocialEvents.slice(-8);
+  }
+
+  getVillagerSnapshots(): VillagerRuntimeSnapshot[] {
+    return this.agents
+      .filter((a) => a.visible)
+      .map((a) => ({
+        id: a.profile.id,
+        name: a.profile.name,
+        role: a.profile.role,
+        personality: a.profile.personality,
+        scheduleBlock: a.scheduleBlock,
+        currentActivity: a.currentActivity,
+        currentStationLabel: a.currentStationLabel,
+        assignedTaskId: a.assignedTaskId,
+        isResting: a.isResting,
+        x: Math.round(a.rig.root.position.x * 10) / 10,
+        z: Math.round(a.rig.root.position.z * 10) / 10,
+        needs: {
+          energy: Math.round(a.needs.energy),
+          workSatisfaction: Math.round(a.needs.workSatisfaction),
+          social: Math.round(a.needs.social),
+        },
+        lastSpeech: a.lastSpeech,
+        lastInteractionWith: a.lastInteractionWith,
+      }));
+  }
+
+  exportSavedVillagers(): SavedVillagerState[] {
+    return this.agents.map((a) => ({
+      id: a.profile.id,
+      x: Math.round(a.rig.root.position.x * 100) / 100,
+      z: Math.round(a.rig.root.position.z * 100) / 100,
+      needs: {
+        energy: Math.round(a.needs.energy),
+        workSatisfaction: Math.round(a.needs.workSatisfaction),
+        social: Math.round(a.needs.social),
+      },
+      currentActivity: a.currentActivity,
+    }));
+  }
+
+  restoreSavedVillagers(saved: SavedVillagerState[] | undefined): void {
+    if (!Array.isArray(saved)) return;
+    for (const entry of saved) {
+      const agent = this.agents.find((a) => a.profile.id === entry.id);
+      if (!agent) continue;
+      if (Number.isFinite(entry.x) && Number.isFinite(entry.z)) {
+        agent.rig.root.position.set(entry.x, 0, entry.z);
+        agent.interactable.def.x = entry.x;
+        agent.interactable.def.z = entry.z;
+      }
+      if (entry.needs) {
+        agent.needs = {
+          energy: Math.max(10, Math.min(100, entry.needs.energy ?? 75)),
+          workSatisfaction: Math.max(10, Math.min(100, entry.needs.workSatisfaction ?? 72)),
+          social: Math.max(10, Math.min(100, entry.needs.social ?? 72)),
+        };
+      }
+      if (entry.currentActivity) {
+        agent.currentActivity = entry.currentActivity;
+      }
+    }
+  }
+
+  triggerVillagerGreeting(
+    interactableId: string,
+    coordinator?: VillageTaskCoordinator
+  ): { title: string; message: string } | null {
+    const agent = this.agents.find((a) => a.profile.id === interactableId);
     if (!agent) return null;
-    const greetings = agent.blueprint.greetings;
-    const msg = greetings[agent.greetingIndex % greetings.length];
-    agent.greetingIndex += 1;
-    agent.state = 'talk';
-    agent.stateTimer = 4.2;
+
+    const activeTask = coordinator?.getActiveTaskForNpc(agent.profile.id) ?? null;
+    const greeting = buildVillagerPlayerGreeting(
+      agent.profile,
+      agent.currentActivity,
+      agent.scheduleBlock,
+      this.activeWeather,
+      activeTask
+    );
+
+    this.setAgentSpeech(agent, greeting.bubble, 4.8);
+    agent.needs.social = Math.min(100, agent.needs.social + 4);
     return {
-      title: `${agent.blueprint.name} · ${agent.blueprint.roleLabel}`,
-      message: msg,
+      title: greeting.title,
+      message: greeting.message,
     };
   }
 
-  getPopulationSummary(mayorLocation: string, commanderLocation: string): VillagePopulationSummary {
+  getPopulationSummary(
+    mayorLocation: string,
+    commanderLocation: string
+  ): VillagePopulationSummary {
     const roleCounts: Record<VillagerRole, number> = {
       farmer: 0,
       merchant: 0,
@@ -384,90 +526,373 @@ export class DummyVillagerSystem {
       builder: 0,
       villager: 0,
     };
+    let activeCount = 0;
+    const activeHighlights: string[] = [];
 
-    let walking = 0;
-    let working = 0;
     for (const agent of this.agents) {
-      if (!agent.active) continue;
-      roleCounts[agent.blueprint.role] += 1;
-      if (agent.state === 'walk') walking += 1;
-      else if (agent.state === 'work') working += 1;
+      if (!agent.visible) continue;
+      activeCount += 1;
+      roleCounts[agent.profile.role] += 1;
+      if (agent.assignedTaskId && activeHighlights.length < 2) {
+        activeHighlights.push(`${agent.profile.name} (${agent.currentActivity})`);
+      }
     }
+
+    const block = resolveScheduleBlock(this.activeHours);
+    const recentActivity =
+      activeHighlights.length > 0
+        ? activeHighlights.join('; ')
+        : this.gatheringTimer > 0
+          ? 'villagers gathered in Oakridge Town Square for a civic assembly'
+          : this.stormWatchActive
+            ? 'guards on heightened Storm Watch while villagers shelter near lanterns'
+            : block === 'night'
+              ? 'citizens resting for the night while guards patrol lantern-lit gates'
+              : block === 'evening'
+                ? 'villagers socializing in Town Square and evening market stalls glowing'
+                : 'farmers tending crops, merchants trading at market, blacksmith forging, and guards patrolling';
 
     return {
       totalVillagers: this.agents.length,
-      activeVillagers: this.activeCount,
+      activeVillagers: activeCount,
       roleCounts,
       mayorLocation,
       commanderLocation,
-      recentActivity: `${working} working at stations, ${walking} walking village lanes`,
+      recentActivity,
     };
   }
 
-  update(dt: number, playerX: number, playerZ: number, nightFactor = 0): void {
+  private setAgentSpeech(agent: VillagerAgent, text: string | null, durationSec = 4.6): void {
+    if (!text) {
+      agent.speechTimer = 0;
+      agent.rig.setSpeechBubble(null);
+      return;
+    }
+    agent.lastSpeech = text;
+    agent.speechTimer = durationSec;
+    agent.rig.setSpeechBubble(text, ROLE_ACCENT_HEX[agent.profile.role]);
+  }
+
+  private countActiveBubbles(): number {
+    let count = 0;
+    for (const a of this.agents) {
+      if (a.visible && a.speechTimer > 0) count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Detects compatible nearby villagers and triggers brief zero-API local conversations.
+   */
+  private tryTriggerSocialInteractions(playerX: number, playerZ: number): void {
+    if (this.countActiveBubbles() >= 2) return;
+
     for (let i = 0; i < this.agents.length; i++) {
       const a = this.agents[i];
-      if (!a.active) continue;
-
-      const dxP = playerX - a.x;
-      const dzP = playerZ - a.z;
-      const distP = Math.hypot(dxP, dzP);
-
-      // Pause politely when player stands right next to the villager
-      if (distP < 2.25) {
-        this.turnAgent(a, Math.atan2(dxP, dzP), dt);
-        a.rig.updateAnimation(dt, 'talk', 0);
+      if (!a.visible || a.isResting || a.assignedTaskId || a.socialTimer > 0 || a.socialCooldown > 0) {
         continue;
       }
+      // Prioritize audible/visible social chats within 24m of the player
+      const distPlayerA = Math.hypot(
+        playerX - a.rig.root.position.x,
+        playerZ - a.rig.root.position.z
+      );
+      if (distPlayerA > 24) continue;
 
-      if (a.state === 'walk') {
-        const stationId = a.blueprint.route[a.routeIndex];
-        const station = VILLAGER_STATIONS[stationId] ?? VILLAGER_STATIONS.town_square;
-        // Slight per-agent spread around station so villagers don't stack
-        const spreadAngle = i * 1.3;
-        const targetX = station.x + Math.cos(spreadAngle) * 1.15;
-        const targetZ = station.z + Math.sin(spreadAngle) * 1.15;
-
-        const dx = targetX - a.x;
-        const dz = targetZ - a.z;
-        const dist = Math.hypot(dx, dz);
-
-        if (dist < 0.3) {
-          a.state = nightFactor > 0.65 && a.blueprint.role !== 'guard' ? 'rest' : 'work';
-          a.stateTimer = 5.0 + (i % 4) * 2.5;
-          this.turnAgent(a, station.facingYaw, dt * 2);
-        } else {
-          const step = Math.min(dist, a.speed * dt);
-          a.x += (dx / dist) * step;
-          a.z += (dz / dist) * step;
-          this.turnAgent(a, Math.atan2(dx, dz), dt);
-          a.rig.root.position.set(a.x, 0, a.z);
-          a.interactable.def.x = a.x;
-          a.interactable.def.z = a.z;
+      for (let j = i + 1; j < this.agents.length; j++) {
+        const b = this.agents[j];
+        if (
+          !b.visible ||
+          b.isResting ||
+          b.assignedTaskId ||
+          b.socialTimer > 0 ||
+          b.socialCooldown > 0
+        ) {
+          continue;
         }
-        a.rig.updateAnimation(dt, 'walk', 0.72);
-      } else {
-        a.stateTimer -= dt;
-        if (a.stateTimer <= 0) {
-          a.routeIndex = (a.routeIndex + 1) % a.blueprint.route.length;
-          a.state = 'walk';
+        const pairDist = Math.hypot(
+          a.rig.root.position.x - b.rig.root.position.x,
+          a.rig.root.position.z - b.rig.root.position.z
+        );
+        if (pairDist > 3.6) continue;
+
+        const exchange = generateNpcToNpcExchange(
+          a.profile,
+          b.profile,
+          a.scheduleBlock,
+          this.activeWeather,
+          this.socialSeedCounter++
+        );
+
+        a.socialTimer = 5.4;
+        b.socialTimer = 5.4;
+        a.socialPartnerId = b.profile.id;
+        b.socialPartnerId = a.profile.id;
+        a.socialCooldown = 26 + (i % 5) * 4;
+        b.socialCooldown = 26 + (j % 5) * 4;
+        a.lastInteractionWith = b.profile.name;
+        b.lastInteractionWith = a.profile.name;
+        a.needs.social = Math.min(100, a.needs.social + 9);
+        b.needs.social = Math.min(100, b.needs.social + 9);
+
+        this.setAgentSpeech(a, exchange.speakerALine, 4.4);
+        this.setAgentSpeech(b, exchange.speakerBLine, 5.2);
+
+        this.recentSocialEvents.push({
+          id: `soc-${Date.now()}-${this.socialSeedCounter}`,
+          speakerA: a.profile.name,
+          speakerB: b.profile.name,
+          topic: exchange.topic,
+          summary: `${a.profile.name} & ${b.profile.name} talked about ${exchange.topic.toLowerCase()}.`,
+          time: this.activeTimeFormatted,
+        });
+        if (this.recentSocialEvents.length > 10) {
+          this.recentSocialEvents = this.recentSocialEvents.slice(-10);
         }
-        const anim: CharacterAnimState =
-          a.state === 'work'
-            ? a.blueprint.workState
-            : a.state === 'talk'
-              ? 'talk'
-              : 'idle';
-        a.rig.updateAnimation(dt, anim, 0);
+        return; // Max 1 new conversation triggered per sweep
       }
     }
   }
 
-  private turnAgent(agent: VillagerAgent, desiredYaw: number, dt: number): void {
-    let delta = desiredYaw - agent.yaw;
-    while (delta > Math.PI) delta -= Math.PI * 2;
-    while (delta < -Math.PI) delta += Math.PI * 2;
-    agent.yaw += delta * Math.min(1, dt * 5.0);
-    agent.rig.root.rotation.y = agent.yaw;
+  update(
+    dt: number,
+    playerX: number,
+    playerZ: number,
+    nightFactor: number,
+    clockHours?: number,
+    weather: WeatherType = 'sunny',
+    formattedTime = '18:45',
+    coordinator?: VillageTaskCoordinator
+  ): void {
+    this.activeHours =
+      typeof clockHours === 'number' && Number.isFinite(clockHours)
+        ? clockHours
+        : nightFactor > 0.65
+          ? 22.0
+          : 15.0;
+    this.activeWeather = weather;
+    this.activeTimeFormatted = formattedTime;
+
+    if (this.gatheringTimer > 0) {
+      this.gatheringTimer = Math.max(0, this.gatheringTimer - dt);
+    }
+
+    const scheduleBlock = resolveScheduleBlock(this.activeHours);
+
+    this.socialCheckAccum += dt;
+    if (this.socialCheckAccum >= 2.2) {
+      this.socialCheckAccum = 0;
+      this.tryTriggerSocialInteractions(playerX, playerZ);
+    }
+
+    for (let idx = 0; idx < this.agents.length; idx++) {
+      const agent = this.agents[idx];
+      if (!agent.visible) continue;
+
+      agent.scheduleBlock = scheduleBlock;
+      if (agent.socialCooldown > 0) {
+        agent.socialCooldown = Math.max(0, agent.socialCooldown - dt);
+      }
+
+      // Speech bubble countdown & distance cull (> 24m hides floating bubble to keep viewport crisp)
+      const dxP = playerX - agent.rig.root.position.x;
+      const dzP = playerZ - agent.rig.root.position.z;
+      const distPlayer = Math.hypot(dxP, dzP);
+
+      if (agent.speechTimer > 0) {
+        agent.speechTimer -= dt;
+        if (agent.speechTimer <= 0 || distPlayer > 25) {
+          agent.speechTimer = 0;
+          agent.rig.setSpeechBubble(null);
+        }
+      }
+
+      // Mobile distance LOD: update distant villagers (> 22m) at ~8 Hz instead of 60 Hz
+      const isFar = distPlayer > 22;
+      let stepDt = dt;
+      if (isFar) {
+        agent.lodAccum += dt;
+        if (agent.lodAccum < 0.125) {
+          continue;
+        }
+        stepDt = agent.lodAccum;
+        agent.lodAccum = 0;
+      } else {
+        agent.lodAccum = 0;
+      }
+
+      // Advance sub-cycle timer for natural station rotation
+      agent.subCycleTimer -= stepDt;
+      if (agent.subCycleTimer <= 0) {
+        agent.subCycle = (agent.subCycle + 1) % 6;
+        agent.subCycleTimer = 14 + (idx % 4) * 3.5;
+      }
+
+      // 1. Check if this villager has a real active leadership task from Mayor Aldric / Commander Lyra
+      const activeTask: VillageTask | null = coordinator?.getActiveTaskForNpc(agent.profile.id) ?? null;
+      agent.assignedTaskId = activeTask?.id ?? null;
+
+      let targetX: number;
+      let targetZ: number;
+      let targetFacingYaw = 0;
+      let arrivalAnim: CharacterAnimState = 'idle';
+      let speedMult = 1.0;
+
+      if (activeTask) {
+        agent.isResting = false;
+        agent.socialTimer = 0;
+        agent.socialPartnerId = null;
+
+        // Spread multi-worker teams slightly so they don't stack on top of each other
+        const workerSlot = activeTask.assignedNpcIds.indexOf(agent.profile.id);
+        const offsetX = workerSlot > 0 ? (workerSlot % 2 === 1 ? 1.35 : -1.35) : 0;
+        const offsetZ = workerSlot > 1 ? 1.15 : 0;
+        targetX = activeTask.targetX + offsetX;
+        targetZ = activeTask.targetZ + offsetZ;
+        const pct = Math.round(activeTask.progress * 100);
+        agent.currentActivity = `${activeTask.title} (${pct}%)`;
+        agent.currentStationId = activeTask.targetStationId;
+        agent.currentStationLabel =
+          VILLAGER_STATIONS[activeTask.targetStationId]?.label ?? activeTask.title;
+        arrivalAnim =
+          activeTask.actionId === 'gather_villagers'
+            ? 'talk'
+            : agent.profile.role === 'guard'
+              ? 'command'
+              : 'work';
+        speedMult = 1.28;
+      } else if (this.gatheringTimer > 0 && agent.profile.role !== 'guard') {
+        agent.isResting = false;
+        const angle = (idx / this.agents.length) * Math.PI * 2;
+        targetX = Math.cos(angle) * 4.4;
+        targetZ = 4.0 + Math.sin(angle) * 4.4;
+        targetFacingYaw = Math.atan2(-targetX, 4.0 - targetZ);
+        agent.currentActivity = 'Attending Town Square civic gathering';
+        agent.currentStationId = 'town_square';
+        agent.currentStationLabel = 'Town Square';
+        arrivalAnim = 'talk';
+        speedMult = 1.2;
+      } else {
+        const routine = resolveScheduledRoutine(
+          agent.profile,
+          this.activeHours,
+          this.activeWeather,
+          this.guardPost,
+          this.stormWatchActive,
+          agent.subCycle
+        );
+        agent.isResting = routine.isResting;
+        agent.currentActivity = routine.activityLabel;
+        const station = VILLAGER_STATIONS[routine.stationId] ?? VILLAGER_STATIONS.town_square;
+        agent.currentStationId = station.id;
+        agent.currentStationLabel = station.label;
+        const slotAngle = (idx * 1.1) % (Math.PI * 2);
+        targetX = station.x + Math.cos(slotAngle) * 0.72;
+        targetZ = station.z + Math.sin(slotAngle) * 0.72;
+        targetFacingYaw = station.facingYaw;
+        arrivalAnim = routine.animMode;
+        if (this.stormWatchActive && agent.profile.role === 'guard') {
+          speedMult = 1.24;
+        }
+      }
+
+      // 2. Active NPC-to-NPC conversation override (when not on urgent task)
+      if (!activeTask && agent.socialTimer > 0 && agent.socialPartnerId) {
+        agent.socialTimer = Math.max(0, agent.socialTimer - stepDt);
+        const partner = this.agents.find((p) => p.profile.id === agent.socialPartnerId);
+        if (partner) {
+          const desiredYaw = Math.atan2(
+            partner.rig.root.position.x - agent.rig.root.position.x,
+            partner.rig.root.position.z - agent.rig.root.position.z
+          );
+          agent.currentYaw = lerpYaw(agent.currentYaw, desiredYaw, Math.min(1, stepDt * 6));
+          agent.rig.root.rotation.y = agent.currentYaw;
+        }
+        agent.currentActivity = partner
+          ? `Talking with ${partner.profile.name}`
+          : agent.currentActivity;
+        agent.needs = stepVillagerNeeds(agent.needs, 'socializing', stepDt);
+        agent.rig.updateAnimation(stepDt, 'talk', 0);
+        if (agent.socialTimer <= 0) {
+          agent.socialPartnerId = null;
+        }
+        continue;
+      }
+
+      // 3. Respectful pause when the World Owner stands right next to a villager (unless walking to an urgent build)
+      if (!activeTask && distPlayer < 2.6) {
+        const facePlayerYaw = Math.atan2(dxP, dzP);
+        agent.currentYaw = lerpYaw(agent.currentYaw, facePlayerYaw, Math.min(1, stepDt * 6));
+        agent.rig.root.rotation.y = agent.currentYaw;
+        agent.rig.updateAnimation(stepDt, 'idle', 0);
+        continue;
+      }
+
+      // 4. Move toward target work/schedule coordinates or perform on-site animation
+      const tx = targetX - agent.rig.root.position.x;
+      const tz = targetZ - agent.rig.root.position.z;
+      const dist = Math.hypot(tx, tz);
+
+      let anim: CharacterAnimState = arrivalAnim;
+      let speedNorm = 0;
+
+      if (dist > 0.32) {
+        const speed = agent.visual.walkSpeed * speedMult;
+        const step = Math.min(dist, speed * stepDt);
+        agent.rig.root.position.x += (tx / dist) * step;
+        agent.rig.root.position.z += (tz / dist) * step;
+        agent.currentYaw = lerpYaw(agent.currentYaw, Math.atan2(tx, tz), Math.min(1, stepDt * 5.2));
+        agent.rig.root.rotation.y = agent.currentYaw;
+        anim = 'walk';
+        speedNorm = Math.min(1, speed / 2.2);
+
+        agent.needs = stepVillagerNeeds(
+          agent.needs,
+          agent.profile.role === 'guard' ? 'patrolling' : 'working',
+          stepDt
+        );
+      } else {
+        // Arrived on site!
+        if (activeTask) {
+          const faceSite = Math.atan2(
+            activeTask.targetX - agent.rig.root.position.x,
+            activeTask.targetZ - agent.rig.root.position.z
+          );
+          agent.currentYaw = lerpYaw(
+            agent.currentYaw,
+            Math.hypot(activeTask.targetX - agent.rig.root.position.x, activeTask.targetZ - agent.rig.root.position.z) > 0.1
+              ? faceSite
+              : targetFacingYaw,
+            Math.min(1, stepDt * 4)
+          );
+          agent.rig.root.rotation.y = agent.currentYaw;
+          anim = arrivalAnim;
+
+          // Periodically show real task progress bubble when near player
+          if (distPlayer < 22 && agent.speechTimer <= 0) {
+            const pct = Math.round(activeTask.progress * 100);
+            this.setAgentSpeech(agent, getActiveTaskSpeechLine(activeTask, pct), 3.6);
+          }
+          agent.needs = stepVillagerNeeds(agent.needs, 'working', stepDt);
+        } else {
+          agent.currentYaw = lerpYaw(agent.currentYaw, targetFacingYaw, Math.min(1, stepDt * 3.8));
+          agent.rig.root.rotation.y = agent.currentYaw;
+          anim = arrivalAnim;
+
+          const needMode = agent.isResting
+            ? 'resting'
+            : agent.profile.role === 'guard'
+              ? 'patrolling'
+              : arrivalAnim === 'talk'
+                ? 'socializing'
+                : 'working';
+          agent.needs = stepVillagerNeeds(agent.needs, needMode, stepDt);
+        }
+      }
+
+      agent.interactable.def.x = agent.rig.root.position.x;
+      agent.interactable.def.z = agent.rig.root.position.z;
+      agent.rig.updateAnimation(stepDt, anim, speedNorm);
+    }
   }
 }

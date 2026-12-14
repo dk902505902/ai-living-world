@@ -16,6 +16,7 @@ import {
   COMMANDER_HOME_POS,
   MAYOR_HOME_POS,
   VILLAGE_BUILDINGS,
+  VILLAGE_EXPANSION_PLOTS,
   VILLAGE_SOUTH_GATE,
 } from '../../game/world/regions/VillageMapData';
 
@@ -24,6 +25,7 @@ interface MinimapProps {
   playerX: number;
   playerZ: number;
   playerYaw: number;
+  builtHouses?: number;
   compact?: boolean;
 }
 
@@ -37,6 +39,7 @@ export const Minimap: React.FC<MinimapProps> = ({
   playerX,
   playerZ,
   playerYaw,
+  builtHouses = 0,
   compact = false,
 }) => {
   const isForest = regionId === 'forest';
@@ -272,23 +275,66 @@ export const Minimap: React.FC<MinimapProps> = ({
               );
             })}
 
-            {/* Mayor Aldric (gold) & Commander Lyra (crimson) markers */}
-            <circle
-              cx={mapX(MAYOR_HOME_POS.x)}
-              cy={mapY(MAYOR_HOME_POS.z)}
-              r="2.6"
-              fill="#fbbf24"
-              stroke="#fffbeb"
-              strokeWidth="0.7"
-            />
-            <circle
-              cx={mapX(COMMANDER_HOME_POS.x)}
-              cy={mapY(COMMANDER_HOME_POS.z)}
-              r="2.6"
-              fill="#f87171"
-              stroke="#fef2f2"
-              strokeWidth="0.7"
-            />
+            {/* Built World Owner expansion cottages */}
+            {VILLAGE_EXPANSION_PLOTS.slice(0, builtHouses).map((b) => {
+              const bw = (b.width / 92) * 100;
+              const bh = (b.depth / 88) * 100;
+              return (
+                <rect
+                  key={b.id}
+                  x={mapX(b.x) - bw / 2}
+                  y={mapY(b.z) - bh / 2}
+                  width={bw}
+                  height={bh}
+                  rx="1"
+                  fill="rgba(251, 191, 36, 0.7)"
+                  stroke="rgba(255, 251, 235, 0.75)"
+                  strokeWidth="0.7"
+                />
+              );
+            })}
+
+            {/* Mayor Aldric (gold M) & Commander Lyra (crimson C) markers */}
+            <g>
+              <circle
+                cx={mapX(MAYOR_HOME_POS.x)}
+                cy={mapY(MAYOR_HOME_POS.z)}
+                r="4.2"
+                fill="#f59e0b"
+                stroke="#fffbeb"
+                strokeWidth="0.8"
+              />
+              <text
+                x={mapX(MAYOR_HOME_POS.x)}
+                y={mapY(MAYOR_HOME_POS.z) + 1.6}
+                textAnchor="middle"
+                fontSize="4.8"
+                fontWeight="700"
+                fill="#0b0d17"
+              >
+                M
+              </text>
+            </g>
+            <g>
+              <circle
+                cx={mapX(COMMANDER_HOME_POS.x)}
+                cy={mapY(COMMANDER_HOME_POS.z)}
+                r="4.2"
+                fill="#ef4444"
+                stroke="#fef2f2"
+                strokeWidth="0.8"
+              />
+              <text
+                x={mapX(COMMANDER_HOME_POS.x)}
+                y={mapY(COMMANDER_HOME_POS.z) + 1.6}
+                textAnchor="middle"
+                fontSize="4.8"
+                fontWeight="700"
+                fill="#ffffff"
+              >
+                C
+              </text>
+            </g>
 
             {/* South Forest Gate */}
             <rect
