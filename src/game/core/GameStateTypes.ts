@@ -12,12 +12,15 @@ import { PerformanceMetrics } from './PerformanceMonitor';
 export type VillagePanelTab = 'tasks' | 'economy' | 'market' | 'villagers' | 'chronicle';
 
 export type JoystickSize = 'compact' | 'standard' | 'large';
+export type CameraViewMode = 'shoulder' | 'top';
 
 export interface GameSettings {
   graphicsQuality: GraphicsQuality;
   autoQualityFallback: boolean;
+  cameraMode: CameraViewMode;
   cameraDistance: number;
   cameraAngleDeg: number;
+  cameraSensitivity: number;
   soundEnabled: boolean;
   soundVolume: number;
   joystickSize: JoystickSize;
@@ -55,6 +58,7 @@ export interface EngineHudSnapshot {
   totalRelics: number;
   discoveredRelics: string[];
   activePrompt: ActiveInteractablePrompt | null;
+  cameraMode: CameraViewMode;
   cameraPresetLabel: string;
   activeQuality: GraphicsQuality;
   clock: WorldClockSnapshot;
@@ -77,4 +81,5 @@ export interface EngineCallbacks {
   onTransitionState?: (active: boolean, label?: string) => void;
   onOpenCharacterChat?: (characterId: 'mayor' | 'commander') => void;
   onOpenVillagePanel?: (tab: VillagePanelTab) => void;
+  onCameraSettingsChange?: (patch: Partial<GameSettings>) => void;
 }

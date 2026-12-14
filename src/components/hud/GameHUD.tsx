@@ -9,6 +9,7 @@ import { PerformanceMetrics } from '../../game/core/PerformanceMonitor';
 import { GRAPHICS_PRESETS } from '../../game/rendering/GraphicsConfig';
 import { PWAInstallButton } from '../settings/PWAInstallButton';
 import { ActionControls } from './ActionControls';
+import { CameraLookPad } from './CameraLookPad';
 import { Minimap } from './Minimap';
 import { OfflineIndicator } from './OfflineIndicator';
 import { VirtualJoystick } from './VirtualJoystick';
@@ -25,6 +26,8 @@ interface GameHUDProps {
   chatOpen: boolean;
   villagePanelOpen: boolean;
   onJoystickChange: (x: number, y: number, mag: number) => void;
+  onLookDelta: (dx: number, dy: number) => void;
+  onZoomDelta: (deltaMeters: number) => void;
   onAction: () => void;
   onInteract: () => void;
   onCycleCamera: () => void;
@@ -46,6 +49,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   chatOpen,
   villagePanelOpen,
   onJoystickChange,
+  onLookDelta,
+  onZoomDelta,
   onAction,
   onInteract,
   onCycleCamera,
@@ -292,6 +297,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         onChange={onJoystickChange}
       />
 
+      {/* RIGHT-SIDE MULTI-TOUCH SWIPE CAMERA LOOK PAD (simultaneous with joystick & action buttons) */}
+      <CameraLookPad
+        compactLandscape={compactLandscape}
+        disabled={controlsDisabled}
+        onLookDelta={onLookDelta}
+        onZoomDelta={onZoomDelta}
+      />
+
       {/* BOTTOM CONTROLS: Keyboard Legend (Desktop) | Action & Interact (Right) */}
       <div className="relative z-20 flex items-end justify-end gap-4">
         {/* Quiet desktop keyboard legend (hidden on compact mobile screens) */}
@@ -299,11 +312,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="hidden lg:flex items-center gap-2 text-[11px] text-slate-300/75 bg-[#0b0d17]/75 border border-white/10 rounded-lg px-3 py-1.5 mb-2 mr-auto ml-[180px] whitespace-nowrap">
             <span>WASD Move</span>
             <span aria-hidden="true">·</span>
+            <span>Drag Look</span>
+            <span aria-hidden="true">·</span>
             <span>Space Slash</span>
             <span aria-hidden="true">·</span>
             <span>E Use</span>
             <span aria-hidden="true">·</span>
-            <span>C Camera</span>
+            <span>C Top/TPS</span>
           </div>
         )}
 
@@ -311,6 +326,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <ActionControls
             actionCooldownNorm={hud.actionCooldownNorm}
             activePrompt={hud.activePrompt}
+            cameraMode={hud.cameraMode}
             cameraPresetLabel={hud.cameraPresetLabel}
             compactLandscape={compactLandscape}
             disabled={controlsDisabled}

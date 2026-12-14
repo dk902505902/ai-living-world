@@ -11,6 +11,8 @@ export interface GraphicsPresetConfig {
   maxActiveTorchLights: number;
   particleCount: number;
   fogDensity: number;
+  outdoorFogMultiplier: number;
+  viewDistance: number;
   antialias: boolean;
 }
 
@@ -18,14 +20,16 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
   high: {
     quality: 'high',
     label: 'High',
-    description: 'Detailed stone textures, selective shadows, rich torchlight',
+    description: 'Detailed stone textures, selective shadows, long view distance',
     maxPixelRatio: 1.75,
     textureSize: 512,
     shadowsEnabled: true,
     shadowMapSize: 2048,
     maxActiveTorchLights: 6,
     particleCount: 160,
-    fogDensity: 0.028,
+    fogDensity: 0.026,
+    outdoorFogMultiplier: 1.0,
+    viewDistance: 220,
     antialias: true,
   },
   balanced: {
@@ -39,19 +43,23 @@ export const GRAPHICS_PRESETS: Record<GraphicsQuality, GraphicsPresetConfig> = {
     maxActiveTorchLights: 4,
     particleCount: 80,
     fogDensity: 0.03,
+    outdoorFogMultiplier: 1.38,
+    viewDistance: 140,
     antialias: true,
   },
   performance: {
     quality: 'performance',
     label: 'Performance',
-    description: 'Maximum stability, reduced resolution & minimal shadows',
+    description: 'Maximum FPS with shorter view distance, atmospheric fog & minimal shadows',
     maxPixelRatio: 0.9,
     textureSize: 128,
     shadowsEnabled: false,
     shadowMapSize: 256,
     maxActiveTorchLights: 2,
     particleCount: 32,
-    fogDensity: 0.032,
+    fogDensity: 0.038,
+    outdoorFogMultiplier: 2.35,
+    viewDistance: 82,
     antialias: false,
   },
 };

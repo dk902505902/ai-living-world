@@ -1,10 +1,12 @@
 import React from 'react';
 import { Camera, Hand, Sword } from 'lucide-react';
+import { CameraViewMode } from '../../game/core/GameStateTypes';
 import { ActiveInteractablePrompt } from '../../game/interaction/InteractionSystem';
 
 interface ActionControlsProps {
   actionCooldownNorm: number;
   activePrompt: ActiveInteractablePrompt | null;
+  cameraMode: CameraViewMode;
   cameraPresetLabel: string;
   compactLandscape?: boolean;
   disabled?: boolean;
@@ -14,14 +16,15 @@ interface ActionControlsProps {
 }
 
 /**
- * Right-side Brawl Stars-inspired thumb controls:
+ * Right-side multi-touch thumb controls:
  * - Primary Action button (Blade Dash / Slash with cooldown ring)
- * - Contextual Interact button (lights up when near chests, braziers, monoliths, beacon)
- * - Quick Camera angle/distance cycle button
+ * - Contextual Interact button (lights up when near chests, braziers, NPCs, gates)
+ * - 1-tap Camera mode button to switch between Over-the-Shoulder and Classic Top View
  */
 export const ActionControls: React.FC<ActionControlsProps> = ({
   actionCooldownNorm,
   activePrompt,
+  cameraMode,
   cameraPresetLabel,
   compactLandscape = false,
   disabled = false,
@@ -31,6 +34,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
 }) => {
   const onCooldown = actionCooldownNorm > 0.02;
   const canInteract = activePrompt !== null;
+  const isTopView = cameraMode === 'top';
 
   const shortActionVerb = activePrompt
     ? activePrompt.actionLabel.split(' ')[0].slice(0, 6)
@@ -61,7 +65,7 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
       )}
 
       <div className={`flex items-end ${compactLandscape ? 'gap-2.5' : 'gap-3.5'}`}>
-        {/* Camera preset button (>= 44x44 touch target) */}
+        {/* 1-tap Camera view switch button: Over-the-Shoulder <-> Classic Top View */}
         <button
           type="button"
           disabled={disabled}
@@ -71,13 +75,23 @@ export const ActionControls: React.FC<ActionControlsProps> = ({
             e.stopPropagation();
             onCycleCamera();
           }}
-          aria-label={`Camera view: ${cameraPresetLabel}`}
-          title={`Camera: ${cameraPresetLabel} (C)`}
-          className="game-touch-surface h-12 w-12 rounded-full bg-[#0b0d17]/82 border border-amber-200/25 flex flex-col items-center justify-center text-[#e2d9c8] active:scale-95 transition-transform"
+          aria-label={
+            isTopView
+              ? 'Switch to over-the-shoulder camera'
+              : 'Switch back to classic top view'
+          }
+          title={`Camera: ${cameraPresetLabel} · Tap to switch to ${
+            isTopView ? 'Over-the-Shoulder' : 'Classic Top View'
+          } (C)`}
+          className={`game-touch-surface h-12 w-12 rounded-full border flex flex-col items-center justify-center active:scale-95 transition-transform ${
+            isTopView
+              ? 'bg-amber-500/25 border-amber-300/70 text-amber-100'
+              : 'bg-[#0b0d17]/82 border-amber-200/25 text-[#e2d9c8]'
+          }`}
         >
           <Camera className="w-4 h-4 text-amber-300/90" />
-          <span className="text-[9px] font-medium leading-none mt-0.5 text-slate-300">
-            {cameraPresetLabel.slice(0, 3)}
+          <span className="text-[9px] font-semibold leading-none mt-0.5 text-slate-200">
+            {isTopView ? 'TPS' : 'Top'}
           </span>
         </button>
 

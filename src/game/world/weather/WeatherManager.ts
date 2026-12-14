@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ResourceTracker } from '../../core/ResourceTracker';
-import { GraphicsQuality } from '../../rendering/GraphicsConfig';
+import { GRAPHICS_PRESETS, GraphicsQuality } from '../../rendering/GraphicsConfig';
 import { CelestialLightingState } from '../time/CelestialLighting';
 import { RainSystem } from './RainSystem';
 import { SnowSystem } from './SnowSystem';
@@ -37,6 +37,7 @@ export class WeatherManager {
   readonly snow: SnowSystem;
   readonly storm: StormSystem;
 
+  private quality: GraphicsQuality;
   private blended: WeatherProfile = { ...WEATHER_PROFILES.sunny };
   private readonly tmpSky = new THREE.Color();
   private readonly tmpFog = new THREE.Color();
@@ -50,6 +51,7 @@ export class WeatherManager {
     initialWeather: WeatherType = 'sunny',
     deterministicSeed: number | null = null
   ) {
+    this.quality = quality;
     this.root.name = 'WeatherSimulation';
     this.transition = new WeatherTransition(initialWeather, deterministicSeed);
     this.rain = new RainSystem(tracker, quality);
@@ -61,6 +63,7 @@ export class WeatherManager {
   }
 
   setQuality(quality: GraphicsQuality): void {
+    this.quality = quality;
     this.rain.setQuality(quality);
     this.snow.setQuality(quality);
   }
@@ -197,7 +200,8 @@ export class WeatherManager {
       scene.background = this.tmpSky.clone();
     }
 
-    const baseFog = 0.0058 * this.blended.fogMultiplier;
+    const qualityFogMult = GRAPHICS_PRESETS[this.quality].outdoorFogMultiplier;
+    const baseFog = 0.0058 * this.blended.fogMultiplier * qualityFogMult;
     if (scene.fog instanceof THREE.FogExp2) {
       scene.fog.color.copy(this.tmpFog);
       scene.fog.density = baseFog;

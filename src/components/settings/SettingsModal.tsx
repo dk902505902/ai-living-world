@@ -10,6 +10,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { CAMERA_PRESETS } from '../../game/camera/CameraController';
 import { GameSettings, JoystickSize } from '../../game/core/GameStateTypes';
 import { PerformanceMetrics } from '../../game/core/PerformanceMonitor';
 import { AICitizensSettings } from '../../game/future-ai/components/AICitizensSettings';
@@ -352,7 +353,82 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               {/* Camera Section */}
               <section className="space-y-4">
-                <h3 className="text-sm font-semibold text-amber-100">Third-Person Camera</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-amber-100">Third-Person Camera</h3>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextTop = settings.cameraMode !== 'top';
+                      const preset = nextTop
+                        ? CAMERA_PRESETS[CAMERA_PRESETS.length - 1]
+                        : CAMERA_PRESETS[0];
+                      onUpdate({
+                        cameraMode: nextTop ? 'top' : 'shoulder',
+                        cameraDistance: preset.distance,
+                        cameraAngleDeg: preset.angleDeg,
+                      });
+                    }}
+                    className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                      settings.cameraMode === 'top'
+                        ? 'bg-amber-500 text-[#0b0d17] border-amber-300'
+                        : 'bg-[#151a2f] text-amber-200 border-amber-300/40 hover:border-amber-300/75'
+                    }`}
+                  >
+                    {settings.cameraMode === 'top'
+                      ? 'Switch to Over-the-Shoulder'
+                      : 'Switch to Classic Top View'}
+                  </button>
+                </div>
+
+                {/* Camera Angle Presets (Free Fire, GTA Close, GTA Wide, Classic Top) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {CAMERA_PRESETS.map((preset) => {
+                    const isSelected =
+                      (preset.isOverTheShoulder
+                        ? settings.cameraMode === 'shoulder'
+                        : settings.cameraMode === 'top') &&
+                      Math.abs(settings.cameraDistance - preset.distance) < 0.7;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          onUpdate({
+                            cameraMode: preset.isOverTheShoulder ? 'shoulder' : 'top',
+                            cameraDistance: preset.distance,
+                            cameraAngleDeg: preset.angleDeg,
+                          })
+                        }
+                        className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors whitespace-nowrap ${
+                          isSelected
+                            ? 'bg-amber-500 text-[#0b0d17] border-amber-300'
+                            : 'bg-[#151a2f] text-slate-200 border-white/10 hover:border-amber-300/45'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Look Sensitivity Slider */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-300">Swipe Look Sensitivity</span>
+                    <span className="font-mono-num text-amber-300">
+                      {settings.cameraSensitivity.toFixed(2)}x
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={2.5}
+                    step={0.05}
+                    value={settings.cameraSensitivity}
+                    onChange={(e) => onUpdate({ cameraSensitivity: Number(e.target.value) })}
+                    className="fantasy-slider w-full"
+                  />
+                </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
@@ -363,26 +439,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                   <input
                     type="range"
-                    min={9}
-                    max={18}
+                    min={3.0}
+                    max={16.0}
                     step={0.2}
                     value={settings.cameraDistance}
-                    onChange={(e) => onUpdate({ cameraDistance: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const dist = Number(e.target.value);
+                      onUpdate({
+                        cameraDistance: dist,
+                        cameraMode: dist >= 10.5 ? 'top' : 'shoulder',
+                      });
+                    }}
                     className="fantasy-slider w-full"
                   />
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-300">Elevation Angle</span>
+                    <span className="text-slate-300">Camera Pitch Angle</span>
                     <span className="font-mono-num text-amber-300">
                       {Math.round(settings.cameraAngleDeg)}°
                     </span>
                   </div>
                   <input
                     type="range"
-                    min={38}
-                    max={62}
+                    min={4}
+                    max={60}
                     step={1}
                     value={settings.cameraAngleDeg}
                     onChange={(e) => onUpdate({ cameraAngleDeg: Number(e.target.value) })}

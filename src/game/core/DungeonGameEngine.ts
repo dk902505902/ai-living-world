@@ -3,6 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { loadWorldProgress, saveWorldProgress } from '../../services/worldSaveStorage';
 import { MaterialLibrary } from '../assets/MaterialLibrary';
 import { CAMERA_PRESETS, CameraController } from '../camera/CameraController';
+import { CameraOcclusionFader } from '../camera/CameraOcclusionFader';
 import { InputManager } from '../controls/InputManager';
 import { InteractionSystem } from '../interaction/InteractionSystem';
 import { CollisionSystem } from '../physics/CollisionSystem';
@@ -60,6 +61,8 @@ export class DungeonGameEngine {
   private playerController!: PlayerController;
   private interactionSystem!: InteractionSystem;
   private inputManager!: InputManager;
+  private occlusionFader = new CameraOcclusionFader();
+  private readonly worldMoveInput = { moveX: 0, moveZ: 0, magnitude: 0 };
   private audioSynth = new AudioSynth();
   private perfMonitor = new PerformanceMonitor();
 
@@ -188,11 +191,18 @@ export class DungeonGameEngine {
         this.envManager.dungeonRegion.runeCircles
       );
 
+      this.cameraPresetIndex = this.settings.cameraMode === 'top' ? CAMERA_PRESETS.length - 1 : 0;
+      const isTopMode = this.settings.cameraMode === 'top';
       this.cameraController = new CameraController(width / Math.max(1, height), {
         distance: this.settings.cameraDistance,
         angleDeg: this.settings.cameraAngleDeg,
+        shoulderOffset: isTopMode ? 0 : undefined,
+        fov: isTopMode ? 46 : undefined,
       });
+      this.cameraController.setSensitivity(this.settings.cameraSensitivity);
+      this.cameraController.setViewDistance(preset.viewDistance);
       this.cameraController.resize(width, height);
+      this.occlusionFader.setQuality(this.settings.graphicsQuality);
 
       this.callbacks.onLoadingProgress(76, 'Restoring expedition state...');
       await this.restoreSavedWorldState();
@@ -244,14 +254,19 @@ export class DungeonGameEngine {
     const saved = loadWorldProgress();
     if (!saved) {
       const region = this.envManager.getActiveRegion();
-      this.cameraController.setRegionLimits(region.cameraBounds, (x, z) =>
-        region.getGroundHeight(x, z)
+      this.cameraController.setRegionLimits(
+        region.cameraBounds,
+        (x, z) => region.getGroundHeight(x, z),
+        region.isOutdoor,
+        (x0, z0, x1, z1) => this.collision.resolveCameraRay(x0, z0, x1, z1)
       );
       this.cameraController.snapTo(
         this.playerController.position.x,
         this.playerController.position.y,
-        this.playerController.position.z
+        this.playerController.position.z,
+        this.playerController.getSnapshot().yaw
       );
+      this.occlusionFader.setRegionRoot(region.root);
       return;
     }
 
@@ -298,14 +313,19 @@ export class DungeonGameEngine {
     const activeRegion = this.envManager.getActiveRegion();
     this.playerController.setGroundHeightProvider((x, z) => activeRegion.getGroundHeight(x, z));
     this.playerController.teleport(saved.playerX, saved.playerZ, saved.playerYaw);
-    this.cameraController.setRegionLimits(activeRegion.cameraBounds, (x, z) =>
-      activeRegion.getGroundHeight(x, z)
+    this.cameraController.setRegionLimits(
+      activeRegion.cameraBounds,
+      (x, z) => activeRegion.getGroundHeight(x, z),
+      activeRegion.isOutdoor,
+      (x0, z0, x1, z1) => this.collision.resolveCameraRay(x0, z0, x1, z1)
     );
     this.cameraController.snapTo(
       this.playerController.position.x,
       this.playerController.position.y,
-      this.playerController.position.z
+      this.playerController.position.z,
+      saved.playerYaw
     );
+    this.occlusionFader.setRegionRoot(activeRegion.root);
   }
 
   private persistWorldProgress(): void {
@@ -496,6 +516,20 @@ export class DungeonGameEngine {
     this.inputManager?.setJoystickVector(x, y, magnitude);
   }
 
+  addCameraLookDelta(deltaX: number, deltaY: number): void {
+    if (this.disposed || this.paused || this.inputBlocked || this.transitionManager.isTransitioning) {
+      return;
+    }
+    this.cameraController?.addLookDelta(deltaX, deltaY);
+  }
+
+  adjustCameraDistance(deltaMeters: number): void {
+    if (this.disposed || this.paused || this.inputBlocked || this.transitionManager.isTransitioning) {
+      return;
+    }
+    this.cameraController?.adjustDistance(deltaMeters);
+  }
+
   triggerAction(): void {
     if (this.disposed || this.paused || this.inputBlocked || this.transitionManager.isTransitioning) {
       return;
@@ -676,14 +710,19 @@ export class DungeonGameEngine {
           this.interactionSystem.setActiveRegion(req.targetRegion);
           this.playerController.setGroundHeightProvider((x, z) => region.getGroundHeight(x, z));
           this.playerController.teleport(req.spawnX, req.spawnZ, req.spawnYaw);
-          this.cameraController.setRegionLimits(region.cameraBounds, (x, z) =>
-            region.getGroundHeight(x, z)
+          this.cameraController.setRegionLimits(
+            region.cameraBounds,
+            (x, z) => region.getGroundHeight(x, z),
+            region.isOutdoor,
+            (x0, z0, x1, z1) => this.collision.resolveCameraRay(x0, z0, x1, z1)
           );
           this.cameraController.snapTo(
             this.playerController.position.x,
             this.playerController.position.y,
-            this.playerController.position.z
+            this.playerController.position.z,
+            req.spawnYaw
           );
+          this.occlusionFader.setRegionRoot(region.root);
           this.audioSynth.setEnvironment(req.targetRegion);
 
           if (!this.isSoftwareGl) {
@@ -702,26 +741,76 @@ export class DungeonGameEngine {
     );
   }
 
-  cycleCameraPreset(): void {
-    this.cameraPresetIndex = (this.cameraPresetIndex + 1) % CAMERA_PRESETS.length;
-    const preset = CAMERA_PRESETS[this.cameraPresetIndex];
-    this.settings.cameraDistance = preset.distance;
-    this.settings.cameraAngleDeg = preset.angleDeg;
+  /**
+   * Switches between Over-the-Shoulder (Free Fire / GTA 6) and Classic Top View in 1 tap.
+   */
+  toggleCameraViewMode(): void {
+    const nextIsTop = this.settings.cameraMode !== 'top';
+    const presetIndex = nextIsTop ? CAMERA_PRESETS.length - 1 : 0;
+    const preset = CAMERA_PRESETS[presetIndex];
+    this.cameraPresetIndex = presetIndex;
+
+    const patch: Partial<GameSettings> = {
+      cameraMode: nextIsTop ? 'top' : 'shoulder',
+      cameraDistance: preset.distance,
+      cameraAngleDeg: preset.angleDeg,
+    };
+    this.settings = { ...this.settings, ...patch };
     this.cameraController?.setConfig({
       distance: preset.distance,
       angleDeg: preset.angleDeg,
+      shoulderOffset: preset.shoulderOffset,
+      fov: preset.fov,
     });
+    if (nextIsTop) {
+      this.cameraController?.resetYawToNorth();
+    } else if (this.playerController) {
+      this.cameraController?.alignBehindPlayer(this.playerController.getSnapshot().yaw, false);
+    }
+    this.callbacks.onCameraSettingsChange?.(patch);
     this.emitHudSnapshot();
+  }
+
+  cycleCameraPreset(): void {
+    this.toggleCameraViewMode();
   }
 
   updateSettings(next: GameSettings): void {
     const prevQuality = this.settings.graphicsQuality;
+    const prevMode = this.settings.cameraMode;
     this.settings = { ...next };
 
+    const isTop = next.cameraMode === 'top';
+    // Match closest preset label for HUD
+    if (isTop) {
+      this.cameraPresetIndex = CAMERA_PRESETS.length - 1;
+    } else {
+      let bestIdx = 0;
+      let bestDiff = Infinity;
+      for (let i = 0; i < CAMERA_PRESETS.length - 1; i++) {
+        const diff = Math.abs(CAMERA_PRESETS[i].distance - next.cameraDistance);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+      this.cameraPresetIndex = bestIdx;
+    }
+
+    this.cameraController?.setSensitivity(next.cameraSensitivity);
     this.cameraController?.setConfig({
       distance: next.cameraDistance,
       angleDeg: next.cameraAngleDeg,
+      shoulderOffset: isTop ? 0 : CAMERA_PRESETS[this.cameraPresetIndex].shoulderOffset,
+      fov: isTop ? 46 : CAMERA_PRESETS[this.cameraPresetIndex].fov,
     });
+    if (prevMode !== next.cameraMode) {
+      if (isTop) {
+        this.cameraController?.resetYawToNorth();
+      } else if (this.playerController) {
+        this.cameraController?.alignBehindPlayer(this.playerController.getSnapshot().yaw, false);
+      }
+    }
     this.audioSynth.setConfig(next.soundEnabled, next.soundVolume);
 
     if (prevQuality !== next.graphicsQuality) {
@@ -736,6 +825,12 @@ export class DungeonGameEngine {
 
     this.renderer.setPixelRatio(this.computeEffectivePixelRatio(preset.maxPixelRatio));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadowsEnabled;
+    this.cameraController?.setViewDistance(preset.viewDistance);
+    this.occlusionFader.setQuality(quality);
+
+    if (!this.envManager.getActiveRegion().isOutdoor && this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.density = preset.fogDensity;
+    }
 
     this.materials.rebuildForResolution(preset.textureSize);
     this.envManager.applyQuality(quality, this.isSoftwareGl);
@@ -800,7 +895,8 @@ export class DungeonGameEngine {
       totalRelics: this.interactionSystem.totalRelics,
       discoveredRelics: this.interactionSystem.getDiscoveredRelicTitles(),
       activePrompt: this.interactionSystem.getActivePrompt(),
-      cameraPresetLabel: CAMERA_PRESETS[this.cameraPresetIndex].label,
+      cameraMode: this.settings.cameraMode,
+      cameraPresetLabel: CAMERA_PRESETS[this.cameraPresetIndex]?.label ?? 'Free Fire',
       activeQuality: this.settings.graphicsQuality,
       clock: this.dayNightManager.getClockSnapshot(),
       weather: this.weatherManager.getSnapshot(),
@@ -835,11 +931,24 @@ export class DungeonGameEngine {
       this.transitionManager.update(dt);
 
       const activeRegion = this.envManager.getActiveRegion();
-      const moveInput = this.transitionManager.isTransitioning
+      const rawMoveInput = this.transitionManager.isTransitioning
         ? { moveX: 0, moveZ: 0, magnitude: 0 }
         : this.inputManager.getMoveInput();
 
-      this.playerController.update(dt, this.elapsed, moveInput, () => {
+      // Convert joystick / WASD screen-space input into camera-relative world movement
+      const camYaw = this.cameraController.getYaw();
+      const sinCam = Math.sin(camYaw);
+      const cosCam = Math.cos(camYaw);
+      const camForwardX = -sinCam;
+      const camForwardZ = -cosCam;
+      const camRightX = cosCam;
+      const camRightZ = -sinCam;
+
+      this.worldMoveInput.moveX = camRightX * rawMoveInput.moveX + camForwardX * -rawMoveInput.moveZ;
+      this.worldMoveInput.moveZ = camRightZ * rawMoveInput.moveX + camForwardZ * -rawMoveInput.moveZ;
+      this.worldMoveInput.magnitude = rawMoveInput.magnitude;
+
+      this.playerController.update(dt, this.elapsed, this.worldMoveInput, () => {
         const footstepSurface =
           activeRegion.id === 'forest' ? 'grass' : 'stone';
         this.audioSynth.playFootstep(footstepSurface);
@@ -855,8 +964,10 @@ export class DungeonGameEngine {
         py,
         pz,
         this.playerController.velocity.x,
-        this.playerController.velocity.z
+        this.playerController.velocity.z,
+        rawMoveInput.moveX
       );
+      this.occlusionFader.update(dt, this.cameraController.camera, px, py, pz);
 
       // Update continuous world clock & outdoor Day/Night + Weather atmosphere
       const celestial = this.dayNightManager.update(
@@ -1026,6 +1137,7 @@ export class DungeonGameEngine {
     this.resizeObserver = null;
 
     this.inputManager?.dispose();
+    this.occlusionFader.dispose();
     this.audioSynth.dispose();
     this.envManager?.dispose();
     this.tracker.disposeAll();

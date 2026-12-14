@@ -52,7 +52,8 @@ const INITIAL_HUD: EngineHudSnapshot = {
   totalRelics: 8,
   discoveredRelics: [],
   activePrompt: null,
-  cameraPresetLabel: 'Standard',
+  cameraMode: 'shoulder',
+  cameraPresetLabel: 'Free Fire',
   activeQuality: 'high',
   clock: {
     dayCount: 1,
@@ -197,6 +198,9 @@ export const AppShell: React.FC = () => {
         setVillagePanelTab(tab);
         setVillagePanelOpen(true);
       },
+      onCameraSettingsChange: (patch) => {
+        updateSettings(patch);
+      },
     });
 
     engineRef.current = engine;
@@ -230,6 +234,14 @@ export const AppShell: React.FC = () => {
     engineRef.current?.setJoystickVector(x, y, mag);
   }, []);
 
+  const handleLookDelta = useCallback((dx: number, dy: number) => {
+    engineRef.current?.addCameraLookDelta(dx, dy);
+  }, []);
+
+  const handleZoomDelta = useCallback((deltaMeters: number) => {
+    engineRef.current?.adjustCameraDistance(deltaMeters);
+  }, []);
+
   const handleAction = useCallback(() => {
     engineRef.current?.triggerAction();
   }, []);
@@ -239,7 +251,7 @@ export const AppShell: React.FC = () => {
   }, []);
 
   const handleCycleCamera = useCallback(() => {
-    engineRef.current?.cycleCameraPreset();
+    engineRef.current?.toggleCameraViewMode();
   }, []);
 
   const handleRetry = useCallback(() => {
@@ -403,6 +415,8 @@ export const AppShell: React.FC = () => {
           chatOpen={anyChatDrawerOpen}
           villagePanelOpen={villagePanelOpen}
           onJoystickChange={handleJoystickChange}
+          onLookDelta={handleLookDelta}
+          onZoomDelta={handleZoomDelta}
           onAction={handleAction}
           onInteract={handleInteract}
           onCycleCamera={handleCycleCamera}
