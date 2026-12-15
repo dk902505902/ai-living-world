@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { MaterialLibrary } from '../../assets/MaterialLibrary';
+import { attachScultaModel } from '../../assets/ScultaModelLoader';
 import { ResourceTracker } from '../../core/ResourceTracker';
 import { BoxCollider, CircleCollider } from '../../physics/CollisionSystem';
 import { GRAPHICS_PRESETS, GraphicsQuality } from '../../rendering/GraphicsConfig';
@@ -438,6 +439,28 @@ export class VillageBuilder {
     this.buildExpansionCottages(root);
     this.buildPhase6LivingWorkProps(root);
     this.buildMarketplace(root, this.staticBoxes);
+    // Sculta-crafted town square archway monument & spoked wooden market carts
+    attachScultaModel(root, '/models/plaza_monument.glb', {
+      position: [-10.5, 0, -4.5],
+      rotation: [0, Math.PI * 0.25, 0],
+      scale: 1.05,
+      castShadow: true,
+      receiveShadow: true,
+    });
+    circles.push({ x: -10.5, z: -4.5, radius: 1.45 });
+
+    attachScultaModel(root, '/models/market_cart.glb', {
+      position: [-20.4, 0, -2.6],
+      rotation: [0, 0.42, 0],
+      scale: 1.15,
+      castShadow: true,
+    });
+    attachScultaModel(root, '/models/market_cart.glb', {
+      position: [-18.0, 0, 1.4],
+      rotation: [0, -0.85, 0],
+      scale: 1.1,
+      castShadow: true,
+    });
     this.buildBlacksmithArea(root, circles);
     this.buildGatheringHearth(root, circles);
     this.buildGatesAndPerimeter(root, this.staticBoxes);

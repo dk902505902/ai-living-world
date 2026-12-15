@@ -3,6 +3,7 @@ import { ResourceTracker } from '../core/ResourceTracker';
 import { CircleCollider } from '../physics/CollisionSystem';
 import { InteractableSceneObject } from '../world/DungeonBuilder';
 import { MAYOR_HOME_POS } from '../world/regions/VillageMapData';
+import { attachScultaModel } from '../assets/ScultaModelLoader';
 import { CharacterAnimState, CharacterRigBase } from './CharacterRigBase';
 
 /**
@@ -56,6 +57,14 @@ export class MayorCharacter {
       },
       tracker
     );
+
+    // Attach Sculta-crafted ceremonial gilded staff to Mayor's left hand
+    attachScultaModel(this.rig.leftArmPivot, '/models/mayor_staff.glb', {
+      position: [-0.04, -0.52, 0.08],
+      rotation: [0.12, 0, 0.06],
+      scale: 0.92,
+      castShadow: true,
+    });
 
     this.root = this.rig.root;
     this.root.name = 'NPC_MayorAldric';

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { MaterialLibrary } from '../assets/MaterialLibrary';
+import { attachScultaModel } from '../assets/ScultaModelLoader';
 import { ResourceTracker } from '../core/ResourceTracker';
 
 export type PlayerAnimState = 'idle' | 'walk' | 'run' | 'action' | 'interact';
@@ -168,22 +169,87 @@ export class PlayerModel {
     this.torsoGroup.add(clasp);
     this.torsoGroup.add(this.capePivot);
 
-    // --- HEAD & HOODED HELM ---
+    // --- HEAD, EXPRESSIVE FACE & HOODED HELM ---
     this.headGroup.position.set(0, 0.72, 0);
     this.torsoGroup.add(this.headGroup);
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), skinMat);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.12, 10), skinMat);
+    neck.position.set(0, 0.04, 0);
+    this.headGroup.add(neck);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.188, 18, 14), skinMat);
     head.position.y = 0.2;
+    head.scale.set(0.93, 1.07, 0.96);
     head.castShadow = true;
     this.headGroup.add(head);
 
+    // Sculpted ears
+    const earGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.036, 8, 8));
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(earGeo, skinMat);
+      ear.scale.set(0.45, 1.05, 0.7);
+      ear.position.set(sx * 0.168, 0.195, -0.01);
+      this.headGroup.add(ear);
+    }
+
+    // Expressive eyes, eyebrows, nose, hair locks
+    const hairMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x3b2618, roughness: 0.84, metalness: 0.04 })
+    );
+    const scleraMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 })
+    );
+    const irisMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x2b5876, roughness: 0.3 })
+    );
+    const pupilMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2 })
+    );
+    for (const sx of [-1, 1]) {
+      const sclera = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), scleraMat);
+      sclera.scale.set(1.05, 0.88, 0.55);
+      sclera.position.set(sx * 0.062, 0.215, 0.158);
+      this.headGroup.add(sclera);
+
+      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.019, 8, 8), irisMat);
+      iris.scale.set(1.0, 1.0, 0.55);
+      iris.position.set(sx * 0.062, 0.215, 0.168);
+      this.headGroup.add(iris);
+
+      const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.011, 8, 8), pupilMat);
+      pupil.scale.set(1.0, 1.0, 0.55);
+      pupil.position.set(sx * 0.062, 0.215, 0.173);
+      this.headGroup.add(pupil);
+
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.016, 0.016), hairMat);
+      brow.position.set(sx * 0.062, 0.255, 0.166);
+      brow.rotation.z = sx * -0.07;
+      this.headGroup.add(brow);
+    }
+
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.021, 0.056, 6), skinMat);
+    nose.position.set(0, 0.19, 0.182);
+    nose.rotation.x = Math.PI * 0.42;
+    this.headGroup.add(nose);
+
+    const mouthMat = tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x9b5a52, roughness: 0.65 })
+    );
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.011, 0.016), mouthMat);
+    mouth.position.set(0, 0.136, 0.166);
+    this.headGroup.add(mouth);
+
+    const browHair = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.048, 0.07), hairMat);
+    browHair.position.set(0, 0.29, 0.14);
+    this.headGroup.add(browHair);
+
     // Adventurer hood / steel-rimmed cowl
     const hood = new THREE.Mesh(
-      new THREE.SphereGeometry(0.23, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.66),
+      new THREE.SphereGeometry(0.225, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
       cloakMat
     );
-    hood.position.set(0, 0.22, -0.02);
-    hood.rotation.x = -0.18;
+    hood.position.set(0, 0.225, -0.025);
+    hood.rotation.x = -0.22;
     hood.castShadow = true;
     this.headGroup.add(hood);
 
@@ -247,17 +313,23 @@ export class PlayerModel {
     rightArm.castShadow = true;
     this.rightArmPivot.add(rightArm);
 
-    // Sword assembly held forward
+    const rightHand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 10), skinMat);
+    rightHand.scale.set(0.85, 1.15, 0.75);
+    rightHand.position.set(0, -0.51, 0.02);
+    this.rightArmPivot.add(rightHand);
+
+    // Sword assembly held forward (uses Sculta-crafted player_sword.glb when loaded)
     const sword = new THREE.Group();
-    sword.position.set(0, -0.46, 0.12);
+    sword.position.set(0, -0.49, 0.12);
     sword.rotation.x = Math.PI / 2 - 0.22;
+    const proceduralSwordFallback = new THREE.Group();
 
     const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 6), leatherMat);
-    sword.add(grip);
+    proceduralSwordFallback.add(grip);
 
     const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(0.05, 0), materials.antiqueBrass);
     pommel.position.y = -0.13;
-    sword.add(pommel);
+    proceduralSwordFallback.add(pommel);
 
     const crossguard = new THREE.Mesh(
       new THREE.BoxGeometry(0.28, 0.045, 0.06),
@@ -269,14 +341,23 @@ export class PlayerModel {
     const blade = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.86, 0.022), runeBladeMat);
     blade.position.y = 0.56;
     blade.castShadow = true;
-    sword.add(blade);
+    proceduralSwordFallback.add(blade);
 
     const tip = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.16, 4), runeBladeMat);
     tip.position.y = 1.06;
     tip.rotation.y = Math.PI / 4;
     sword.add(tip);
 
+    sword.add(proceduralSwordFallback);
     this.rightArmPivot.add(sword);
+    attachScultaModel(sword, '/models/player_sword.glb', {
+      position: [0, -0.14, 0],
+      scale: 0.96,
+      castShadow: true,
+      onAttached: () => {
+        proceduralSwordFallback.visible = false;
+      },
+    });
 
     // --- SWORD SLASH ARC VFX ---
     this.slashArcMat = tracker.trackMaterial(

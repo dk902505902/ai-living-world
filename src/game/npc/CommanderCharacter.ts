@@ -3,6 +3,7 @@ import { ResourceTracker } from '../core/ResourceTracker';
 import { CircleCollider } from '../physics/CollisionSystem';
 import { InteractableSceneObject } from '../world/DungeonBuilder';
 import { COMMANDER_HOME_POS } from '../world/regions/VillageMapData';
+import { attachScultaModel } from '../assets/ScultaModelLoader';
 import { CharacterAnimState, CharacterRigBase } from './CharacterRigBase';
 
 /**
@@ -54,6 +55,20 @@ export class CommanderCharacter {
       },
       tracker
     );
+
+    // Attach Sculta-crafted longsword & heater shield to Commander Lyra
+    attachScultaModel(this.rig.rightArmPivot, '/models/commander_sword.glb', {
+      position: [0.0, -0.50, 0.08],
+      rotation: [Math.PI / 2 - 0.18, 0, 0],
+      scale: 0.95,
+      castShadow: true,
+    });
+    attachScultaModel(this.rig.leftArmPivot, '/models/commander_shield.glb', {
+      position: [-0.08, -0.34, 0.08],
+      rotation: [0, -Math.PI / 2.2, 0],
+      scale: 0.9,
+      castShadow: true,
+    });
 
     this.root = this.rig.root;
     this.root.name = 'NPC_CommanderLyra';

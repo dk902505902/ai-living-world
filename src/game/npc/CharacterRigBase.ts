@@ -247,28 +247,49 @@ export class CharacterRigBase {
     this.leftLegPivot.position.set(-hipWidth, 0.76, 0);
     this.rightLegPivot.position.set(hipWidth, 0.76, 0);
 
-    const legGeo = tracker.trackGeometry(
-      new THREE.CylinderGeometry(isFemale ? 0.078 : 0.09, isFemale ? 0.064 : 0.076, 0.48, 10)
+    const thighGeo = tracker.trackGeometry(
+      new THREE.CylinderGeometry(isFemale ? 0.082 : 0.094, isFemale ? 0.066 : 0.078, 0.36, 12)
     );
-    const kneeGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.072, 8, 6));
-    const bootGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.165, 0.3, 0.25));
+    const calfGeo = tracker.trackGeometry(
+      new THREE.CylinderGeometry(isFemale ? 0.065 : 0.076, isFemale ? 0.052 : 0.062, 0.24, 12)
+    );
+    const kneeGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.068, 10, 8));
+    const bootShaftGeo = tracker.trackGeometry(
+      new THREE.CylinderGeometry(isFemale ? 0.064 : 0.074, isFemale ? 0.058 : 0.068, 0.22, 12)
+    );
+    const footGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.145, 0.09, 0.24));
+    const toeCapGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.072, 10, 8));
 
+    const actualBootMat = metalMat ? makeMat(style.bootColor, 0.52, 0.35) : bootMat;
     for (const pivot of [this.leftLegPivot, this.rightLegPivot]) {
-      const thigh = new THREE.Mesh(legGeo, pantsMat);
-      thigh.position.set(0, -0.24, 0);
+      const thigh = new THREE.Mesh(thighGeo, pantsMat);
+      thigh.position.set(0, -0.18, 0);
       thigh.castShadow = true;
       pivot.add(thigh);
 
-      if (metalMat) {
-        const knee = new THREE.Mesh(kneeGeo, metalMat);
-        knee.position.set(0, -0.44, 0.045);
-        pivot.add(knee);
-      }
+      const knee = new THREE.Mesh(kneeGeo, metalMat ?? pantsMat);
+      knee.position.set(0, -0.35, 0.025);
+      pivot.add(knee);
 
-      const boot = new THREE.Mesh(bootGeo, metalMat ? makeMat(style.bootColor, 0.52, 0.35) : bootMat);
-      boot.position.set(0, -0.61, 0.035);
-      boot.castShadow = true;
-      pivot.add(boot);
+      const calf = new THREE.Mesh(calfGeo, pantsMat);
+      calf.position.set(0, -0.46, 0);
+      calf.castShadow = true;
+      pivot.add(calf);
+
+      const bootShaft = new THREE.Mesh(bootShaftGeo, actualBootMat);
+      bootShaft.position.set(0, -0.58, 0);
+      bootShaft.castShadow = true;
+      pivot.add(bootShaft);
+
+      const foot = new THREE.Mesh(footGeo, actualBootMat);
+      foot.position.set(0, -0.71, 0.04);
+      foot.castShadow = true;
+      pivot.add(foot);
+
+      const toe = new THREE.Mesh(toeCapGeo, actualBootMat);
+      toe.scale.set(0.95, 0.58, 1.1);
+      toe.position.set(0, -0.71, 0.14);
+      pivot.add(toe);
       this.bodyRoot.add(pivot);
     }
 
@@ -452,27 +473,47 @@ export class CharacterRigBase {
     this.leftArmPivot.position.set(-shoulderX, 0.63, 0);
     this.rightArmPivot.position.set(shoulderX, 0.63, 0);
 
-    const sleeveGeo = tracker.trackGeometry(
-      new THREE.CylinderGeometry(isFemale ? 0.064 : 0.078, isFemale ? 0.054 : 0.064, 0.48, 8)
+    const upperArmGeo = tracker.trackGeometry(
+      new THREE.CylinderGeometry(isFemale ? 0.066 : 0.08, isFemale ? 0.058 : 0.07, 0.25, 10)
     );
-    const handGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.06, 8, 8));
+    const forearmGeo = tracker.trackGeometry(
+      new THREE.CylinderGeometry(isFemale ? 0.056 : 0.068, isFemale ? 0.048 : 0.058, 0.23, 10)
+    );
+    const elbowGeo = tracker.trackGeometry(new THREE.SphereGeometry(isFemale ? 0.056 : 0.068, 8, 8));
+    const handGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.056, 10, 10));
+    const thumbGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.024, 6, 6));
 
     for (const [idx, pivot] of [this.leftArmPivot, this.rightArmPivot].entries()) {
-      const arm = new THREE.Mesh(sleeveGeo, tunicMat);
-      arm.position.set(0, -0.24, 0);
-      arm.castShadow = true;
-      pivot.add(arm);
+      const upperArm = new THREE.Mesh(upperArmGeo, tunicMat);
+      upperArm.position.set(0, -0.125, 0);
+      upperArm.castShadow = true;
+      pivot.add(upperArm);
+
+      const elbow = new THREE.Mesh(elbowGeo, tunicMat);
+      elbow.position.set(0, -0.25, 0);
+      pivot.add(elbow);
+
+      const forearm = new THREE.Mesh(forearmGeo, tunicMat);
+      forearm.position.set(0, -0.365, 0.015);
+      forearm.rotation.x = -0.1;
+      forearm.castShadow = true;
+      pivot.add(forearm);
 
       const cuff = new THREE.Mesh(
-        tracker.trackGeometry(new THREE.CylinderGeometry(0.064, 0.064, 0.075, 8)),
+        tracker.trackGeometry(new THREE.CylinderGeometry(0.062, 0.058, 0.08, 10)),
         metalMat ?? accentMat
       );
-      cuff.position.set(0, -0.45, 0);
+      cuff.position.set(0, -0.455, 0.024);
       pivot.add(cuff);
 
       const hand = new THREE.Mesh(handGeo, skinMat);
-      hand.position.set(0, -0.52, 0);
+      hand.scale.set(0.85, 1.15, 0.72);
+      hand.position.set(0, -0.525, 0.032);
       pivot.add(hand);
+
+      const thumb = new THREE.Mesh(thumbGeo, skinMat);
+      thumb.position.set(idx === 0 ? 0.04 : -0.04, -0.515, 0.06);
+      pivot.add(thumb);
 
       // Right-hand tools / props
       if (idx === 1) {
@@ -536,35 +577,69 @@ export class CharacterRigBase {
     this.headGroup.add(neck);
 
     const head = new THREE.Mesh(
-      tracker.trackGeometry(new THREE.SphereGeometry(0.175, 14, 12)),
+      tracker.trackGeometry(new THREE.SphereGeometry(0.172, 18, 14)),
       skinMat
     );
     head.position.set(0, 0.2, 0);
-    head.scale.set(0.96, 1.06, 0.96);
+    head.scale.set(0.92, 1.07, 0.96);
     head.castShadow = true;
     this.headGroup.add(head);
 
-    // Facial features (eyes, eyebrows, nose)
-    const eyeGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.021, 6, 6));
-    const browGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.052, 0.015, 0.015));
+    // Sculpted ears
+    const earGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.036, 8, 8));
     for (const sx of [-1, 1]) {
-      const eye = new THREE.Mesh(eyeGeo, eyeMat);
-      eye.position.set(sx * 0.06, 0.215, 0.15);
-      this.headGroup.add(eye);
+      const ear = new THREE.Mesh(earGeo, skinMat);
+      ear.scale.set(0.45, 1.05, 0.72);
+      ear.position.set(sx * 0.155, 0.195, -0.01);
+      this.headGroup.add(ear);
+    }
+
+    // Expressive stylized eyes (sclera + iris + pupil + glint)
+    const scleraMat = makeMat(0xf8fafc, 0.35, 0.0);
+    const pupilMat = makeMat(0x0f172a, 0.2, 0.0);
+    const scleraGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.027, 10, 8));
+    const irisGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.018, 8, 8));
+    const pupilGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.011, 8, 8));
+    const browGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.056, 0.015, 0.016));
+    for (const sx of [-1, 1]) {
+      const sclera = new THREE.Mesh(scleraGeo, scleraMat);
+      sclera.scale.set(1.05, 0.88, 0.55);
+      sclera.position.set(sx * 0.058, 0.215, 0.146);
+      this.headGroup.add(sclera);
+
+      const iris = new THREE.Mesh(irisGeo, eyeMat);
+      iris.scale.set(1.0, 1.0, 0.55);
+      iris.position.set(sx * 0.058, 0.215, 0.156);
+      this.headGroup.add(iris);
+
+      const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+      pupil.scale.set(1.0, 1.0, 0.55);
+      pupil.position.set(sx * 0.058, 0.215, 0.161);
+      this.headGroup.add(pupil);
 
       const brow = new THREE.Mesh(browGeo, hairMat);
-      brow.position.set(sx * 0.06, 0.252, 0.154);
-      brow.rotation.z = sx * (isFemale ? 0.08 : -0.06);
+      brow.position.set(sx * 0.058, 0.252, 0.154);
+      brow.rotation.z = sx * (isFemale ? 0.1 : -0.06);
       this.headGroup.add(brow);
     }
 
     const nose = new THREE.Mesh(
-      tracker.trackGeometry(new THREE.ConeGeometry(0.022, 0.058, 5)),
+      tracker.trackGeometry(new THREE.ConeGeometry(0.02, 0.055, 6)),
       skinMat
     );
-    nose.position.set(0, 0.19, 0.172);
+    nose.position.set(0, 0.19, 0.168);
     nose.rotation.x = Math.PI * 0.42;
     this.headGroup.add(nose);
+
+    if (!style.hasBeard) {
+      const mouthMat = makeMat(0x9e5b52, 0.65, 0.0);
+      const mouth = new THREE.Mesh(
+        tracker.trackGeometry(new THREE.BoxGeometry(0.048, 0.011, 0.016)),
+        mouthMat
+      );
+      mouth.position.set(0, 0.138, 0.154);
+      this.headGroup.add(mouth);
+    }
 
     // Beard for male Mayor / older villagers
     if (style.hasBeard) {
