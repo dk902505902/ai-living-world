@@ -39,11 +39,6 @@ export function loadCachedGLTF(url: string): Promise<GLTF | null> {
   return p;
 }
 
-/**
- * Retargets Soldier.glb's Idle/Walk/Run AnimationClips onto another Mixamo or ReadyPlayerMe rig
- * by keeping only quaternion tracks (so bone-scale differences never distort Hips position)
- * and optionally stripping the "mixamorig:" prefix.
- */
 function retargetClip(
   clip: THREE.AnimationClip,
   stripMixamoPrefix: boolean
@@ -67,12 +62,9 @@ export interface HumanAvatarOptions {
   facingRotationY?: number;
   stripMixamoPrefix?: boolean;
   useSoldierAnimations?: boolean;
+  proceduralBoneAnim?: boolean;
 }
 
-/**
- * Loads a real rigged human .glb character, normalizes its height to `targetHeight`,
- * grounds its feet at y = 0, and binds smooth Idle / Walk / Run skeletal animations.
- */
 export async function createHumanAvatar(
   opts: HumanAvatarOptions
 ): Promise<LoadedHumanAvatar | null> {
@@ -92,7 +84,6 @@ export async function createHumanAvatar(
     }
   });
 
-  // Normalize height & ground feet at y = 0
   model.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(model);
   const rawHeight = Math.max(0.01, box.max.y - box.min.y);
@@ -109,6 +100,74 @@ export async function createHumanAvatar(
 
   const mixer = new THREE.AnimationMixer(model);
   const actions: Partial<Record<HumanAnimState, THREE.AnimationAction>> = {};
+
+  if (opts.proceduralBoneAnim) {
+    // Capture rest quaternions for ReadyPlayerMe humanoid bones so leg/knee/arm cycles work cleanly
+    const boneNames = [
+      'LeftUpLeg',
+      'RightUpLeg',
+      'LeftLeg',
+      'RightLeg',
+      'LeftArm',
+      'RightArm',
+      'LeftForeArm',
+      'RightForeArm',
+      'Spine',
+      'Head',
+    ] as const;
+    const bones = new Map<string, { obj: THREE.Object3D; rest: THREE.Quaternion }>();
+    model.traverse((obj) => {
+      if ((boneNames as readonly string[]).includes(obj.name)) {
+        bones.set(obj.name, { obj, rest: obj.quaternion.clone() });
+      }
+    });
+
+    let animState: HumanAnimState = 'idle';
+    let phase = 0;
+    let blend = 0;
+    const tmpQ = new THREE.Quaternion();
+    const tmpE = new THREE.Euler();
+
+    const applyRot = (name: string, rx: number, ry: number, rz: number) => {
+      const entry = bones.get(name);
+      if (!entry) return;
+      tmpE.set(rx, ry, rz, 'XYZ');
+      tmpQ.setFromEuler(tmpE);
+      entry.obj.quaternion.copy(entry.rest).multiply(tmpQ);
+    };
+
+    return {
+      group: wrapper,
+      mixer,
+      actions,
+      setAnimState: (state: HumanAnimState) => {
+        animState = state;
+      },
+      update: (dt: number) => {
+        const targetBlend = animState === 'run' ? 1.0 : animState === 'walk' ? 0.65 : 0.0;
+        blend = THREE.MathUtils.damp(blend, targetBlend, 10, dt);
+        const speed = animState === 'run' ? 10.5 : animState === 'walk' ? 7.2 : 2.0;
+        phase += dt * speed;
+
+        const swing = Math.sin(phase) * (0.55 * blend);
+        const lKnee = Math.max(0, -Math.cos(phase)) * (0.65 * blend);
+        const rKnee = Math.max(0, Math.cos(phase)) * (0.65 * blend);
+        const breathe = Math.sin(phase * 0.5) * 0.025 * (1 - blend);
+
+        applyRot('LeftUpLeg', swing, 0, 0);
+        applyRot('RightUpLeg', -swing, 0, 0);
+        applyRot('LeftLeg', -lKnee, 0, 0);
+        applyRot('RightLeg', -rKnee, 0, 0);
+
+        applyRot('LeftArm', -swing * 0.75 + breathe, 0, 0);
+        applyRot('RightArm', swing * 0.75 - breathe, 0, 0);
+        applyRot('LeftForeArm', 0.18 + 0.25 * blend, 0, 0);
+        applyRot('RightForeArm', 0.18 + 0.25 * blend, 0, 0);
+        applyRot('Spine', 0.08 * blend + breathe, -swing * 0.12, 0);
+        applyRot('Head', -0.04 * blend, swing * 0.08, 0);
+      },
+    };
+  }
 
   const sourceAnims =
     opts.useSoldierAnimations && soldierGltf

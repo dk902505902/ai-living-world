@@ -443,8 +443,7 @@ export class PlayerModel {
       url: '/models/readyplayer.me.glb',
       targetHeight: 1.80,
       facingRotationY: 0,
-      useSoldierAnimations: true,
-      stripMixamoPrefix: true,
+      proceduralBoneAnim: true,
     }).then((avatar) => {
       if (!avatar) return;
       this.humanAvatar = avatar;
