@@ -74,10 +74,10 @@ export class CommanderCharacter {
 
     this.root = this.rig.root;
     void createHumanAvatar({
-      url: '/models/Michelle.glb',
-      targetHeight: 1.74,
+      url: '/models/elysia.glb',
+      targetHeight: 1.76,
       facingRotationY: 0,
-      useSoldierAnimations: true,
+      useSoldierAnimations: false,
       stripMixamoPrefix: false,
     }).then((avatar) => {
       if (!avatar) return;

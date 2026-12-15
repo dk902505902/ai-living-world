@@ -118,7 +118,7 @@ export async function createHumanAvatar(
   const findClip = (name: string) =>
     sourceAnims.find((c) => c.name.toLowerCase() === name.toLowerCase());
 
-  const idleClip = findClip('Idle');
+  const idleClip = findClip('Idle') ?? sourceAnims[0];
   const walkClip = findClip('Walk');
   const runClip = findClip('Run');
 
