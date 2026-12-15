@@ -51,6 +51,7 @@ function retargetClip(
   const tracks: THREE.KeyframeTrack[] = [];
   for (const track of clip.tracks) {
     if (!track.name.endsWith('.quaternion')) continue;
+    if (track.name.includes('Hips.')) continue;
     const cloned = track.clone();
     if (stripMixamoPrefix) {
       cloned.name = cloned.name.replace('mixamorig:', '');
