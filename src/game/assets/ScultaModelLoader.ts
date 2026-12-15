@@ -6,6 +6,7 @@ export interface ScultaAttachOptions {
   position?: [number, number, number];
   rotation?: [number, number, number];
   scale?: number | [number, number, number];
+  targetHeight?: number;
   castShadow?: boolean;
   receiveShadow?: boolean;
   tracker?: ResourceTracker;
@@ -76,7 +77,16 @@ export function attachScultaModel(
     if (opts.rotation) {
       clone.rotation.set(opts.rotation[0], opts.rotation[1], opts.rotation[2]);
     }
-    if (opts.scale !== undefined) {
+    if (opts.targetHeight !== undefined) {
+      clone.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(clone);
+      const rawH = Math.max(0.01, box.max.y - box.min.y);
+      const s = opts.targetHeight / rawH;
+      clone.scale.multiplyScalar(s);
+      clone.updateMatrixWorld(true);
+      const scaledBox = new THREE.Box3().setFromObject(clone);
+      clone.position.y -= scaledBox.min.y;
+    } else if (opts.scale !== undefined) {
       if (typeof opts.scale === 'number') {
         clone.scale.setScalar(opts.scale);
       } else {

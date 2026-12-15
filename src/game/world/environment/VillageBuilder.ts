@@ -105,6 +105,7 @@ export class VillageBuilder {
   private chimneySmokeBase: Float32Array = new Float32Array(0);
   private chimneySmokePhase: Float32Array = new Float32Array(0);
   private countryside: CountrysideBuilder | null = null;
+  private villageWaterMesh: THREE.Mesh | null = null;
 
   private readonly maxGrassCount = 760;
   private readonly maxSlabCount = 130;
@@ -467,6 +468,7 @@ export class VillageBuilder {
     this.buildLanternsAndStormWatch(root, circles);
     this.buildStorybookFoliage(root, circles);
     this.buildCozyStreetDetails(root);
+    this.buildMedievalRoadsAndWaters(root, this.staticBoxes);
     this.buildDomedGateTowers(root, this.staticBoxes);
     this.buildChimneySmoke(root);
     this.buildCountryside(root, initialQuality);
@@ -4090,8 +4092,122 @@ export class VillageBuilder {
     root.add(group);
   }
 
+  private buildMedievalRoadsAndWaters(root: THREE.Group, boxes: BoxCollider[]): void {
+    // 1. Sketchfab Medieval Tavern landmarks (1.46 MB cached .glb)
+    for (const cfg of [
+      { x: -21.5, z: 13.5, rotY: Math.PI * 0.5 },
+      { x: 21.5, z: 13.5, rotY: -Math.PI * 0.5 },
+    ]) {
+      attachScultaModel(root, '/models/medieval_tavern.glb', {
+        position: [cfg.x, 0, cfg.z],
+        rotation: [0, cfg.rotY, 0],
+        targetHeight: 7.4,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      boxes.push({
+        minX: cfg.x - 3.6,
+        maxX: cfg.x + 3.6,
+        minZ: cfg.z - 3.6,
+        maxZ: cfg.z + 3.6,
+      });
+    }
+
+    // 2. Instanced 3D stone road curbstones along main N-S & E-W avenues
+    const curbGeo = this.tracker.trackGeometry(new THREE.BoxGeometry(0.42, 0.16, 1.35));
+    const curbMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x7b756b, roughness: 0.9, metalness: 0.04 })
+    );
+    const curbPositions: Array<{ x: number; z: number; rotY: number }> = [];
+    for (let z = -34; z <= 34; z += 1.6) {
+      if (Math.abs(z) < 7.5) continue;
+      curbPositions.push({ x: -3.2, z, rotY: 0 }, { x: 3.2, z, rotY: 0 });
+    }
+    for (let x = -30; x <= 30; x += 1.6) {
+      if (Math.abs(x) < 7.5) continue;
+      curbPositions.push({ x, z: -3.2, rotY: Math.PI / 2 }, { x, z: 3.2, rotY: Math.PI / 2 });
+    }
+    const curbInst = new THREE.InstancedMesh(curbGeo, curbMat, curbPositions.length);
+    curbInst.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    curbPositions.forEach((pos, idx) => {
+      dummy.position.set(pos.x, 0.08, pos.z);
+      dummy.rotation.set(0, pos.rotY, 0);
+      dummy.updateMatrix();
+      curbInst.setMatrixAt(idx, dummy.matrix);
+    });
+    curbInst.instanceMatrix.needsUpdate = true;
+    root.add(curbInst);
+
+    // 3. Stone-lined Medieval Village Stream / Canal + Wooden Footbridge (at z = 23.5)
+    const canalZ = 23.5;
+    const bedGeo = this.tracker.trackGeometry(new THREE.PlaneGeometry(54, 3.4));
+    const bedMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x1e3545, roughness: 0.95 })
+    );
+    const bed = new THREE.Mesh(bedGeo, bedMat);
+    bed.rotation.x = -Math.PI / 2;
+    bed.position.set(0, 0.015, canalZ);
+    root.add(bed);
+
+    const waterGeo = this.tracker.trackGeometry(new THREE.PlaneGeometry(54, 3.0));
+    const waterMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({
+        color: 0x2d95c4,
+        emissive: 0x104c6b,
+        emissiveIntensity: 0.16,
+        roughness: 0.1,
+        metalness: 0.35,
+        transparent: true,
+        opacity: 0.86,
+      })
+    );
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.rotation.x = -Math.PI / 2;
+    water.position.set(0, 0.04, canalZ);
+    root.add(water);
+    this.villageWaterMesh = water;
+
+    // Stone embankment walls along canal
+    const bankGeo = this.tracker.trackGeometry(new THREE.BoxGeometry(54, 0.24, 0.36));
+    for (const dz of [-1.75, 1.75]) {
+      const bank = new THREE.Mesh(bankGeo, curbMat);
+      bank.position.set(0, 0.12, canalZ + dz);
+      bank.receiveShadow = true;
+      root.add(bank);
+    }
+
+    // Wooden footbridge over the canal at x = 0 so the player walks right across
+    const bridgeMat = this.tracker.trackMaterial(
+      new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.84 })
+    );
+    const bridgeDeck = new THREE.Mesh(
+      this.tracker.trackGeometry(new THREE.BoxGeometry(6.6, 0.18, 4.2)),
+      bridgeMat
+    );
+    bridgeDeck.position.set(0, 0.14, canalZ);
+    bridgeDeck.receiveShadow = true;
+    bridgeDeck.castShadow = true;
+    root.add(bridgeDeck);
+
+    for (const bx of [-3.15, 3.15]) {
+      const rail = new THREE.Mesh(
+        this.tracker.trackGeometry(new THREE.BoxGeometry(0.16, 0.85, 4.2)),
+        bridgeMat
+      );
+      rail.position.set(bx, 0.56, canalZ);
+      rail.castShadow = true;
+      root.add(rail);
+    }
+  }
+
   private updateAnimatedProps(elapsed: number): void {
     this.countryside?.update(elapsed);
+    if (this.villageWaterMesh) {
+      const mat = this.villageWaterMesh.material as THREE.MeshStandardMaterial;
+      mat.emissiveIntensity = 0.14 + Math.sin(elapsed * 2.1) * 0.05;
+      this.villageWaterMesh.position.y = 0.04 + Math.sin(elapsed * 1.6) * 0.012;
+    }
 
     if (this.lampSparkles && this.lampSparkles.visible) {
       const attr = this.lampSparkles.geometry.getAttribute('position') as THREE.BufferAttribute;
