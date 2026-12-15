@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getClothBumpTexture, getLeatherBumpTexture } from '../assets/CharacterTextures';
 import { MaterialLibrary } from '../assets/MaterialLibrary';
+import { createHumanAvatar, LoadedHumanAvatar } from '../assets/HumanAvatarLoader';
 import { attachScultaModel } from '../assets/ScultaModelLoader';
 import { ResourceTracker } from '../core/ResourceTracker';
 
@@ -26,6 +27,7 @@ export class PlayerModel {
   readonly hipLanternLight: THREE.PointLight;
 
   private walkPhase = 0;
+  private humanAvatar: LoadedHumanAvatar | null = null;
 
   constructor(materials: MaterialLibrary, tracker: ResourceTracker) {
     this.root.name = 'PlayerAdventurer';
@@ -437,6 +439,17 @@ export class PlayerModel {
     this.slashArcMesh.visible = false;
     this.root.add(this.slashArcMesh);
 
+    void createHumanAvatar({
+      url: '/models/Soldier.glb',
+      targetHeight: 1.80,
+      facingRotationY: Math.PI,
+    }).then((avatar) => {
+      if (!avatar) return;
+      this.humanAvatar = avatar;
+      this.bodyRig.visible = false;
+      this.root.add(avatar.group);
+    });
+
     tracker.trackObject(this.root);
   }
 
@@ -450,6 +463,24 @@ export class PlayerModel {
     speedNorm: number,
     actionProgress: number
   ): void {
+    if (this.humanAvatar) {
+      if (state === 'action') {
+        const sweepAngle = THREE.MathUtils.lerp(-1.45, 1.35, Math.min(1, actionProgress * 1.25));
+        this.slashArcMesh.visible = true;
+        this.slashArcMesh.rotation.z = -sweepAngle * 0.95;
+        this.slashArcMat.opacity = Math.sin(actionProgress * Math.PI) * 0.82;
+        this.humanAvatar.setAnimState('run');
+      } else {
+        this.slashArcMesh.visible = false;
+        this.slashArcMat.opacity = 0;
+        this.humanAvatar.setAnimState(
+          state === 'run' ? 'run' : state === 'walk' ? 'walk' : 'idle'
+        );
+      }
+      this.humanAvatar.update(dt);
+      return;
+    }
+
     const damp = (curr: number, target: number, lambda: number) =>
       THREE.MathUtils.damp(curr, target, lambda, dt);
 

@@ -3,6 +3,7 @@ import { ResourceTracker } from '../core/ResourceTracker';
 import { CircleCollider } from '../physics/CollisionSystem';
 import { InteractableSceneObject } from '../world/DungeonBuilder';
 import { MAYOR_HOME_POS } from '../world/regions/VillageMapData';
+import { createHumanAvatar, LoadedHumanAvatar } from '../assets/HumanAvatarLoader';
 import { attachScultaModel } from '../assets/ScultaModelLoader';
 import { CharacterAnimState, CharacterRigBase } from './CharacterRigBase';
 
@@ -30,6 +31,7 @@ export class MayorCharacter {
   private isTalking = false;
   private talkPulseTimer = 0;
   private speechTimer = 0;
+  private humanAvatar: LoadedHumanAvatar | null = null;
 
   constructor(tracker: ResourceTracker) {
     this.rig = new CharacterRigBase(
@@ -67,6 +69,18 @@ export class MayorCharacter {
     });
 
     this.root = this.rig.root;
+    void createHumanAvatar({
+      url: '/models/readyplayer.me.glb',
+      targetHeight: 1.80,
+      facingRotationY: 0,
+      useSoldierAnimations: true,
+      stripMixamoPrefix: true,
+    }).then((avatar) => {
+      if (!avatar) return;
+      this.humanAvatar = avatar;
+      this.rig.bodyRoot.visible = false;
+      this.root.add(avatar.group);
+    });
     this.root.name = 'NPC_MayorAldric';
     this.root.position.set(MAYOR_HOME_POS.x, 0, MAYOR_HOME_POS.z);
     this.root.rotation.y = this.currentYaw;
@@ -169,7 +183,12 @@ export class MayorCharacter {
     this.interactable.def.x = this.root.position.x;
     this.interactable.def.z = this.root.position.z;
 
-    this.rig.updateAnimation(dt, animState, speedNorm);
+    if (this.humanAvatar) {
+      this.humanAvatar.setAnimState(animState === 'walk' ? 'walk' : 'idle');
+      this.humanAvatar.update(dt);
+    } else {
+      this.rig.updateAnimation(dt, animState, speedNorm);
+    }
   }
 
   private rotateToward(desiredYaw: number, dt: number): void {
