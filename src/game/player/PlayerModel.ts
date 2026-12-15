@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getClothBumpTexture, getLeatherBumpTexture } from '../assets/CharacterTextures';
 import { MaterialLibrary } from '../assets/MaterialLibrary';
 import { attachScultaModel } from '../assets/ScultaModelLoader';
 import { ResourceTracker } from '../core/ResourceTracker';
@@ -36,6 +37,8 @@ export class PlayerModel {
         color: 0x2d3561,
         roughness: 0.88,
         metalness: 0.04,
+        bumpMap: getClothBumpTexture() ?? undefined,
+        bumpScale: 0.012,
       })
     );
     const cloakMat = tracker.trackMaterial(
@@ -51,6 +54,8 @@ export class PlayerModel {
         color: 0x4b3120,
         roughness: 0.78,
         metalness: 0.08,
+        bumpMap: getLeatherBumpTexture() ?? undefined,
+        bumpScale: 0.015,
       })
     );
     const steelMat = tracker.trackMaterial(
@@ -86,45 +91,96 @@ export class PlayerModel {
     contactShadow.position.y = 0.02;
     this.root.add(contactShadow);
 
-    // --- LEGS (pivoted at hip y = 0.76) ---
+    // --- LEGS (pivoted at hip y = 0.76, athletic Free Fire / GTA proportions) ---
+    const thighGeo = tracker.trackGeometry(
+      new THREE.LatheGeometry([
+        new THREE.Vector2(0.070, -0.36),
+        new THREE.Vector2(0.092, -0.18),
+        new THREE.Vector2(0.104, 0.0),
+      ], 14)
+    );
+    const calfGeo = tracker.trackGeometry(
+      new THREE.LatheGeometry([
+        new THREE.Vector2(0.054, -0.26),
+        new THREE.Vector2(0.078, -0.10),
+        new THREE.Vector2(0.068, 0.0),
+      ], 14)
+    );
     const buildLeg = (pivot: THREE.Group, xOffset: number) => {
       pivot.position.set(xOffset, 0.76, 0);
 
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.42, 8), tunicMat);
-      thigh.position.y = -0.21;
+      const thigh = new THREE.Mesh(thighGeo, tunicMat);
       thigh.castShadow = true;
       pivot.add(thigh);
 
-      const greave = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.085, 0.3, 8), leatherMat);
-      greave.position.y = -0.54;
+      const knee = new THREE.Mesh(new THREE.SphereGeometry(0.07, 10, 8), steelMat);
+      knee.position.set(0, -0.35, 0.02);
+      pivot.add(knee);
+
+      const calf = new THREE.Mesh(calfGeo, tunicMat);
+      calf.position.y = -0.35;
+      calf.castShadow = true;
+      pivot.add(calf);
+
+      const greave = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.060, 0.24, 12), leatherMat);
+      greave.position.y = -0.58;
       greave.castShadow = true;
       pivot.add(greave);
 
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.14, 0.28), leatherMat);
-      boot.position.set(0, -0.69, 0.05);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.075, 0.23), leatherMat);
+      boot.position.set(0, -0.71, 0.045);
       boot.castShadow = true;
       pivot.add(boot);
 
+      const toe = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), leatherMat);
+      toe.scale.set(0.95, 0.58, 1.1);
+      toe.position.set(0, -0.71, 0.14);
+      pivot.add(toe);
+
       this.bodyRig.add(pivot);
     };
-    buildLeg(this.leftLegPivot, -0.17);
-    buildLeg(this.rightLegPivot, 0.17);
+    buildLeg(this.leftLegPivot, -0.135);
+    buildLeg(this.rightLegPivot, 0.135);
 
     // --- TORSO (pivoted at waist y = 0.78) ---
     this.torsoGroup.position.set(0, 0.78, 0);
     this.bodyRig.add(this.torsoGroup);
 
-    // Tunic core
-    const tunic = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.24, 0.66, 10), tunicMat);
-    tunic.position.y = 0.34;
+    // Athletic V-tapered tactical jacket & cuirass
+    const torsoProfile = [
+      new THREE.Vector2(0.195, 0.0),
+      new THREE.Vector2(0.185, 0.12),
+      new THREE.Vector2(0.265, 0.38),
+      new THREE.Vector2(0.275, 0.56),
+      new THREE.Vector2(0.145, 0.68),
+    ];
+    const tunic = new THREE.Mesh(
+      tracker.trackGeometry(new THREE.LatheGeometry(torsoProfile, 16)),
+      tunicMat
+    );
+    tunic.scale.set(1.04, 1.0, 0.72);
     tunic.castShadow = true;
     this.torsoGroup.add(tunic);
 
-    // Armored steel breastplate
-    const cuirass = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.46, 0.36), steelMat);
-    cuirass.position.set(0, 0.42, 0.02);
+    // Fitted armored chest plate (sleek, contoured, not boxy)
+    const cuirass = new THREE.Mesh(
+      tracker.trackGeometry(new THREE.LatheGeometry([
+        new THREE.Vector2(0.20, 0.0),
+        new THREE.Vector2(0.27, 0.22),
+        new THREE.Vector2(0.275, 0.34),
+        new THREE.Vector2(0.18, 0.42),
+      ], 14)),
+      steelMat
+    );
+    cuirass.position.set(0, 0.22, 0.015);
+    cuirass.scale.set(1.02, 1.0, 0.72);
     cuirass.castShadow = true;
     this.torsoGroup.add(cuirass);
+
+    // Upright tactical collar
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.135, 0.155, 0.09, 12), leatherMat);
+    collar.position.set(0, 0.67, 0);
+    this.torsoGroup.add(collar);
 
     // Leather belt + antique brass buckle
     const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 10), leatherMat);
@@ -156,7 +212,7 @@ export class PlayerModel {
 
     // --- FLOWING ADVENTURER CAPE ---
     this.capePivot.position.set(0, 0.66, -0.18);
-    const capeGeo = new THREE.PlaneGeometry(0.58, 0.94, 2, 4);
+    const capeGeo = new THREE.PlaneGeometry(0.40, 0.86, 2, 4);
     capeGeo.translate(0, -0.47, 0);
     const capeMesh = new THREE.Mesh(capeGeo, cloakMat);
     capeMesh.rotation.x = 0.16;
@@ -170,7 +226,8 @@ export class PlayerModel {
     this.torsoGroup.add(this.capePivot);
 
     // --- HEAD, EXPRESSIVE FACE & HOODED HELM ---
-    this.headGroup.position.set(0, 0.72, 0);
+    this.headGroup.position.set(0, 0.71, 0);
+    this.headGroup.scale.setScalar(0.80);
     this.torsoGroup.add(this.headGroup);
 
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.12, 10), skinMat);
@@ -243,30 +300,32 @@ export class PlayerModel {
     browHair.position.set(0, 0.29, 0.14);
     this.headGroup.add(browHair);
 
-    // Adventurer hood / steel-rimmed cowl
-    const hood = new THREE.Mesh(
-      new THREE.SphereGeometry(0.225, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      cloakMat
+    // Sculpted Free Fire / GTA-style swept hair (no bulky toy hood)
+    const hairCrown = new THREE.Mesh(
+      new THREE.SphereGeometry(0.198, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      hairMat
     );
-    hood.position.set(0, 0.225, -0.025);
-    hood.rotation.x = -0.22;
-    hood.castShadow = true;
-    this.headGroup.add(hood);
+    hairCrown.position.set(0, 0.215, -0.015);
+    hairCrown.rotation.x = -0.22;
+    hairCrown.castShadow = true;
+    this.headGroup.add(hairCrown);
 
-    const helmBand = new THREE.Mesh(
-      new THREE.TorusGeometry(0.205, 0.024, 6, 16),
-      materials.antiqueBrass
-    );
-    helmBand.rotation.x = Math.PI / 2 - 0.14;
-    helmBand.position.set(0, 0.25, 0.0);
-    this.headGroup.add(helmBand);
+    const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.16, 0.09), hairMat);
+    hairBack.position.set(0, 0.16, -0.145);
+    this.headGroup.add(hairBack);
+
+    const hairSweep = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.055, 0.11), hairMat);
+    hairSweep.position.set(0.02, 0.33, 0.09);
+    hairSweep.rotation.z = -0.14;
+    this.headGroup.add(hairSweep);
 
     // --- LEFT ARM + ROUND BUCKLER ---
-    this.leftArmPivot.position.set(-0.36, 0.6, 0);
+    this.leftArmPivot.position.set(-0.285, 0.62, 0);
     this.torsoGroup.add(this.leftArmPivot);
 
-    const leftPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), steelMat);
-    leftPauldron.scale.set(1.1, 0.85, 1.0);
+    const leftPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), steelMat);
+    leftPauldron.rotation.z = 0.48;
+    leftPauldron.scale.set(1.05, 0.68, 1.12);
     leftPauldron.castShadow = true;
     this.leftArmPivot.add(leftPauldron);
 
@@ -300,11 +359,12 @@ export class PlayerModel {
     this.leftArmPivot.add(shield);
 
     // --- RIGHT ARM + RUNED ADVENTURER BLADE ---
-    this.rightArmPivot.position.set(0.36, 0.6, 0);
+    this.rightArmPivot.position.set(0.285, 0.62, 0);
     this.torsoGroup.add(this.rightArmPivot);
 
-    const rightPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), steelMat);
-    rightPauldron.scale.set(1.1, 0.85, 1.0);
+    const rightPauldron = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), steelMat);
+    rightPauldron.rotation.z = -0.48;
+    rightPauldron.scale.set(1.05, 0.68, 1.12);
     rightPauldron.castShadow = true;
     this.rightArmPivot.add(rightPauldron);
 

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getClothBumpTexture, getLeatherBumpTexture } from '../assets/CharacterTextures';
 import { ResourceTracker } from '../core/ResourceTracker';
 
 export type CharacterAnimState = 'idle' | 'walk' | 'talk' | 'work' | 'command';
@@ -248,22 +249,30 @@ export class CharacterRigBase {
     this.rightLegPivot.position.set(hipWidth, 0.76, 0);
 
     const thighGeo = tracker.trackGeometry(
-      new THREE.CylinderGeometry(isFemale ? 0.082 : 0.094, isFemale ? 0.066 : 0.078, 0.36, 12)
+      new THREE.LatheGeometry([
+        new THREE.Vector2(isFemale ? 0.062 : 0.072, -0.36),
+        new THREE.Vector2(isFemale ? 0.078 : 0.092, -0.18),
+        new THREE.Vector2(isFemale ? 0.088 : 0.102, 0.0),
+      ], 14)
     );
     const calfGeo = tracker.trackGeometry(
-      new THREE.CylinderGeometry(isFemale ? 0.065 : 0.076, isFemale ? 0.052 : 0.062, 0.24, 12)
+      new THREE.LatheGeometry([
+        new THREE.Vector2(isFemale ? 0.046 : 0.054, -0.26),
+        new THREE.Vector2(isFemale ? 0.066 : 0.078, -0.10),
+        new THREE.Vector2(isFemale ? 0.058 : 0.068, 0.0),
+      ], 14)
     );
-    const kneeGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.068, 10, 8));
+    const kneeGeo = tracker.trackGeometry(new THREE.SphereGeometry(isFemale ? 0.062 : 0.072, 10, 8));
     const bootShaftGeo = tracker.trackGeometry(
-      new THREE.CylinderGeometry(isFemale ? 0.064 : 0.074, isFemale ? 0.058 : 0.068, 0.22, 12)
+      new THREE.CylinderGeometry(isFemale ? 0.062 : 0.070, isFemale ? 0.052 : 0.060, 0.24, 12)
     );
-    const footGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.145, 0.09, 0.24));
-    const toeCapGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.072, 10, 8));
+    const footGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.115, 0.072, 0.22));
+    const toeCapGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.058, 10, 8));
 
     const actualBootMat = metalMat ? makeMat(style.bootColor, 0.52, 0.35) : bootMat;
     for (const pivot of [this.leftLegPivot, this.rightLegPivot]) {
       const thigh = new THREE.Mesh(thighGeo, pantsMat);
-      thigh.position.set(0, -0.18, 0);
+      thigh.position.set(0, 0, 0);
       thigh.castShadow = true;
       pivot.add(thigh);
 
@@ -272,7 +281,7 @@ export class CharacterRigBase {
       pivot.add(knee);
 
       const calf = new THREE.Mesh(calfGeo, pantsMat);
-      calf.position.set(0, -0.46, 0);
+      calf.position.set(0, -0.35, 0);
       calf.castShadow = true;
       pivot.add(calf);
 
@@ -282,13 +291,13 @@ export class CharacterRigBase {
       pivot.add(bootShaft);
 
       const foot = new THREE.Mesh(footGeo, actualBootMat);
-      foot.position.set(0, -0.71, 0.04);
+      foot.position.set(0, -0.72, 0.045);
       foot.castShadow = true;
       pivot.add(foot);
 
       const toe = new THREE.Mesh(toeCapGeo, actualBootMat);
       toe.scale.set(0.95, 0.58, 1.1);
-      toe.position.set(0, -0.71, 0.14);
+      toe.position.set(0, -0.72, 0.135);
       pivot.add(toe);
       this.bodyRoot.add(pivot);
     }
@@ -349,15 +358,28 @@ export class CharacterRigBase {
     buckle.position.set(0, 0.22, isFemale ? 0.2 : 0.24);
     this.torsoGroup.add(buckle);
 
-    // Upper chest / cuirass
-    const chestTopW = isFemale ? 0.235 : 0.3;
-    const chestBotW = isFemale ? 0.185 : 0.24;
+    // Athletic V-tapered upper torso / cuirass (Free Fire / GTA silhouette)
+    const chestProfile = isFemale
+      ? [
+          new THREE.Vector2(0.155, 0.0),
+          new THREE.Vector2(0.145, 0.12),
+          new THREE.Vector2(0.215, 0.32),
+          new THREE.Vector2(0.225, 0.44),
+          new THREE.Vector2(0.125, 0.50),
+        ]
+      : [
+          new THREE.Vector2(0.195, 0.0),
+          new THREE.Vector2(0.185, 0.10),
+          new THREE.Vector2(0.265, 0.34),
+          new THREE.Vector2(0.275, 0.44),
+          new THREE.Vector2(0.145, 0.50),
+        ];
     const chest = new THREE.Mesh(
-      tracker.trackGeometry(new THREE.CylinderGeometry(chestTopW, chestBotW, 0.48, 12)),
+      tracker.trackGeometry(new THREE.LatheGeometry(chestProfile, 16)),
       metalMat ?? tunicMat
     );
-    chest.position.set(0, 0.46, 0);
-    chest.scale.set(1.02, 1.0, 0.8);
+    chest.position.set(0, 0.22, 0);
+    chest.scale.set(1.04, 1.0, 0.72);
     chest.castShadow = true;
     this.torsoGroup.add(chest);
 
@@ -410,27 +432,24 @@ export class CharacterRigBase {
       this.torsoGroup.add(medallion);
     }
 
-    // Sculpted armored shoulder pauldrons with gold rim for Commander / Guards
+    // Sleek contoured shoulder guards (no oversized sphere balls)
     if (metalMat) {
-      const pauldronGeo = tracker.trackGeometry(new THREE.SphereGeometry(0.145, 10, 8));
-      const trimGeo = tracker.trackGeometry(new THREE.TorusGeometry(0.125, 0.018, 6, 14));
+      const pauldronGeo = tracker.trackGeometry(
+        new THREE.SphereGeometry(0.095, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55)
+      );
       for (const sx of [-1, 1]) {
         const pauldron = new THREE.Mesh(pauldronGeo, metalMat);
-        pauldron.position.set(sx * (isFemale ? 0.265 : 0.33), 0.63, 0);
-        pauldron.scale.set(1.18, 0.82, 1.05);
+        pauldron.position.set(sx * (isFemale ? 0.22 : 0.275), 0.62, 0);
+        pauldron.rotation.z = sx * -0.48;
+        pauldron.scale.set(1.05, 0.68, 1.12);
         pauldron.castShadow = true;
         this.torsoGroup.add(pauldron);
-
-        const trim = new THREE.Mesh(trimGeo, accentMat);
-        trim.position.set(sx * (isFemale ? 0.265 : 0.33), 0.58, 0);
-        trim.rotation.x = Math.PI / 2;
-        this.torsoGroup.add(trim);
       }
     }
 
     // Flowing two-toned noble/commander cape
     if (style.capeColor !== undefined) {
-      const capeGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.54, 0.96, 0.05));
+      const capeGeo = tracker.trackGeometry(new THREE.BoxGeometry(0.40, 0.88, 0.025));
       capeGeo.translate(0, -0.48, 0);
       const capeMat = makeMat(style.capeColor, 0.78, 0.05, style.capeColor, 0.06);
       const cape = new THREE.Mesh(capeGeo, capeMat);
@@ -469,7 +488,7 @@ export class CharacterRigBase {
     }
 
     // --- Arms & Hands ---
-    const shoulderX = isFemale ? 0.27 : 0.335;
+    const shoulderX = isFemale ? 0.225 : 0.28;
     this.leftArmPivot.position.set(-shoulderX, 0.63, 0);
     this.rightArmPivot.position.set(shoulderX, 0.63, 0);
 
@@ -566,7 +585,8 @@ export class CharacterRigBase {
     }
 
     // --- Head, Face, Hair, Circlet / Hat ---
-    this.headGroup.position.set(0, 0.74, 0);
+    this.headGroup.position.set(0, 0.71, 0);
+    this.headGroup.scale.setScalar(0.80);
     this.torsoGroup.add(this.headGroup);
 
     const neck = new THREE.Mesh(
