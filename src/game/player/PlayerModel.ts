@@ -440,9 +440,11 @@ export class PlayerModel {
     this.root.add(this.slashArcMesh);
 
     void createHumanAvatar({
-      url: '/models/knight.glb',
-      targetHeight: 1.82,
+      url: '/models/readyplayer.me.glb',
+      targetHeight: 1.80,
       facingRotationY: 0,
+      useSoldierAnimations: true,
+      stripMixamoPrefix: true,
     }).then((avatar) => {
       if (!avatar) return;
       this.humanAvatar = avatar;

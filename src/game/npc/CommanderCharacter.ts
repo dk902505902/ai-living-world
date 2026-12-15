@@ -74,8 +74,8 @@ export class CommanderCharacter {
 
     this.root = this.rig.root;
     void createHumanAvatar({
-      url: '/models/elysia.glb',
-      targetHeight: 1.76,
+      url: '/models/fuse_woman.glb',
+      targetHeight: 1.74,
       facingRotationY: 0,
       useSoldierAnimations: false,
       stripMixamoPrefix: false,

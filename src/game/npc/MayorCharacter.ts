@@ -70,11 +70,10 @@ export class MayorCharacter {
 
     this.root = this.rig.root;
     void createHumanAvatar({
-      url: '/models/readyplayer.me.glb',
+      url: '/models/noble.glb',
       targetHeight: 1.80,
       facingRotationY: 0,
-      useSoldierAnimations: true,
-      stripMixamoPrefix: true,
+      useSoldierAnimations: false,
     }).then((avatar) => {
       if (!avatar) return;
       this.humanAvatar = avatar;
